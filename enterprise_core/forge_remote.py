@@ -1,4 +1,4 @@
-"""Tenant-bound read operations for authenticated Jira issue panels."""
+"""Tenant-bound read operations for authenticated Jira panels and Confluence reports."""
 from datetime import datetime, timezone
 from functools import lru_cache
 import json
@@ -23,8 +23,17 @@ def forge_keys():
 
 
 def forge_identity(authorization: str = Header(default="")):
+    return _verified_actor(authorization, "fraudshield-case-receipt", "FRAUDSHIELD_FORGE_INSTALLATION_ID")
+
+
+def report_identity(authorization: str = Header(default="")):
+    return _verified_actor(authorization, "fraudshield-evidence-report",
+                           "FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID")
+
+
+def _verified_actor(authorization, module_key, installation_variable):
     app_id = os.getenv("FRAUDSHIELD_FORGE_APP_ID")
-    installation = os.getenv("FRAUDSHIELD_FORGE_INSTALLATION_ID")
+    installation = os.getenv(installation_variable)
     environment = os.getenv("FRAUDSHIELD_FORGE_ENVIRONMENT_ID")
     if not all((app_id, installation, environment)):
         raise HTTPException(503, "Forge connection is not provisioned.")
@@ -47,7 +56,7 @@ def forge_identity(authorization: str = Header(default="")):
             or not isinstance(app.get("environment"), dict)
             or app["environment"].get("id") != environment
             or not isinstance(app.get("module"), dict)
-            or app["module"].get("key") != "fraudshield-case-receipt"
+            or app["module"].get("key") != module_key
             or claims.get("actorAccountId") or not isinstance(account, str) or not account):
         raise HTTPException(403, "Untrusted installation or actor.")
     try:
@@ -85,8 +94,7 @@ def router(sessions, tenant):
         return {"receipts": [{"schema":"fraudshield-receipt-v1", "case_id":str(case_id),
                               "sha256":digest} for digest in digests]}
 
-    @routes.post("/{case_id}/receipts/{digest}/verify")
-    def verify(case_id: UUID, digest: str, response: Response, principal=Depends(forge_identity)):
+    def verify_original(case_id, digest, response, principal):
         response.headers["Cache-Control"] = "no-store"
         with sessions.begin() as session:
             try:
@@ -97,4 +105,12 @@ def router(sessions, tenant):
                 raise HTTPException(409, "Stored bytes failed verification.") from None
         return {"case_id":str(case_id), "sha256":digest, "verified":True,
                 "checked_at":datetime.now(timezone.utc).isoformat()}
+    @routes.post("/{case_id}/receipts/{digest}/verify")
+    def verify(case_id: UUID, digest: str, response: Response, principal=Depends(forge_identity)):
+        return verify_original(case_id, digest, response, principal)
+
+    @routes.post("/{case_id}/receipts/{digest}/report-verify")
+    def verify_report(case_id: UUID, digest: str, response: Response, principal=Depends(report_identity)):
+        return verify_original(case_id, digest, response, principal)
+
     return routes

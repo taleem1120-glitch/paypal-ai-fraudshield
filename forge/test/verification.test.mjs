@@ -19,3 +19,11 @@ test("denial, mismatch and network failure never display verification", async ()
     await assert.rejects(verifyStored(async () => ({status}),receipt));
   await assert.rejects(verifyStored(async () => { throw Error("offline"); },receipt));
 });
+test("Confluence verifies the configured receipt on its dedicated route", async () => {
+  const invoke = async ({path, method}) => {
+    assert.equal(method, "POST");
+    assert.equal(path, "/forge/cases/" + receipt.case_id + "/receipts/" + receipt.sha256 + "/report-verify");
+    return {status:200, body:{...receipt, verified:true, checked_at:time}};
+  };
+  assert.equal(await verifyStored(invoke, receipt, "confluence"), time);
+});

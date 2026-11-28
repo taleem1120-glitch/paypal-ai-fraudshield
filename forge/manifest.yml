@@ -21,6 +21,8 @@ modules:
   macro:
     - key: fraudshield-evidence-report
       resource: report
+      resolver:
+        endpoint: evidence-api
       render: native
       title: FraudShield evidence report
       config: true

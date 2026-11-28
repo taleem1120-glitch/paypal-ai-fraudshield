@@ -199,6 +199,17 @@ class EnterpriseAPITests(unittest.TestCase):
             ({"app":app | {"id":"other"}},403)]:
             with self.subTest(changes=changes):
                 self.assertEqual(self.api.post(url,headers=invocation(**changes)).status_code,status)
+        report_url = url.removesuffix("verify") + "report-verify"
+        report_app = app | {"installationId": "confluence-install",
+                            "module": {"key": "fraudshield-evidence-report"}}
+        with patch.dict(os.environ, {"FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID": "confluence-install"}):
+            report_headers = invocation(app=report_app)
+            self.assertEqual(self.api.post(report_url, headers=report_headers).status_code, 200)
+            self.assertEqual(self.api.post(report_url, headers=invocation()).status_code, 403)
+            self.assertEqual(self.api.post(url, headers=report_headers).status_code, 403)
+            self.assertEqual(self.api.post("/forge/cases/pilot", headers=report_headers).status_code, 403)
+            self.assertEqual(self.api.get(path, headers=report_headers).status_code, 403)
+            self.assertEqual(self.api.post(report_url, headers=invocation(app=report_app, principal="viewer")).status_code, 403)
         engine = make_engine()
         try:
             with Session(engine) as session, session.begin():

@@ -17,9 +17,11 @@ export async function lookupReceipts(invoke, caseId) {
   });
 }
 
-export async function verifyStored(invoke, receipt) {
+export async function verifyStored(invoke, receipt, surface = "jira") {
+  if (!["jira", "confluence"].includes(surface)) throw Error("Unknown verification surface.");
   const ref = parseReceipt(JSON.stringify(receipt));
-  const path = "/forge/cases/" + ref.case_id + "/receipts/" + ref.sha256 + "/verify";
+  const path = "/forge/cases/" + ref.case_id + "/receipts/" + ref.sha256 +
+    (surface === "confluence" ? "/report-verify" : "/verify");
   const res = await invoke({path, method:"POST"});
   if (res?.status === 409) throw Error("Integrity check failed. Review the original in FraudShield.");
   const body = res?.body;
