@@ -1,0 +1,9 @@
+**
+!enterprise-requirements.lock
+!enterprise_core
+!enterprise_core/**
+!audit_reporting.py
+!audit_verification.py
+!risk_intelligence.py
+**/__pycache__
+**/*.pyc

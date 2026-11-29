@@ -79,6 +79,26 @@ class PostgreSQLRLSTests(unittest.TestCase):
                 (self.tenant_a, self.tenant_b),
             )
 
+    def test_hosted_runtime_accepts_restricted_role_and_refuses_owner(self):
+        from enterprise_core.deployment import validate_runtime_database
+        validate_runtime_database(self.engine)
+        owner = create_engine(ADMIN_URL.replace("postgresql://", "postgresql+psycopg://", 1))
+        try:
+            with self.assertRaisesRegex(RuntimeError, "restricted"):
+                validate_runtime_database(owner)
+        finally:
+            owner.dispose()
+
+    def test_hosted_runtime_refuses_membership_column_writes(self):
+        from enterprise_core.deployment import validate_runtime_database
+        with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
+            owner.execute("GRANT UPDATE(role) ON tenant_memberships TO fraudshield_app")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "read-only"):
+                    validate_runtime_database(self.engine)
+            finally:
+                owner.execute("REVOKE UPDATE(role) ON tenant_memberships FROM fraudshield_app")
+
     def test_rls_hides_other_tenant_rows_even_when_query_is_unscoped(self):
         case = create_case(
             self.session, tenant_id=self.tenant_a, actor_id="integration-test",

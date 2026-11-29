@@ -68,6 +68,12 @@ class EnterpriseAPITests(unittest.TestCase):
         token = jwt.encode(claims | overrides, self.key, algorithm="RS256", headers={"kid":"test"})
         return {"Authorization": "Bearer " + token}
 
+    def test_hosted_factory_refuses_sqlite(self):
+        from enterprise_core.api import create_hosted_app
+        with self.assertRaisesRegex(RuntimeError, "requires PostgreSQL"):
+            with TestClient(create_hosted_app()):
+                pass
+
     def test_signed_token_scope_and_role(self):
         for kwargs in [dict(aud="web-client"), dict(org_id="org_other"), dict(exp=1),
                        dict(iss="https://other.example/")]:

@@ -77,7 +77,11 @@ def preview_assessment(tx):
     return {**result, "possible_rule_scores": bounds}
 
 
-def create_app():
+def create_hosted_app():
+    return create_app(hosted=True)
+
+
+def create_app(*, hosted=False):
     domain = os.environ["FRAUDSHIELD_AUTH0_DOMAIN"]
     audience = os.environ["FRAUDSHIELD_AUTH0_API_AUDIENCE"]
     org = os.environ["FRAUDSHIELD_AUTH0_ORGANIZATION"]
@@ -92,8 +96,13 @@ def create_app():
 
     @asynccontextmanager
     async def lifespan(app):
-        yield
-        engine.dispose()
+        try:
+            if hosted or engine.dialect.name == "postgresql":
+                from .deployment import validate_runtime_database
+                validate_runtime_database(engine)
+            yield
+        finally:
+            engine.dispose()
 
     app = FastAPI(title="FraudShield Enterprise X", lifespan=lifespan)
 
