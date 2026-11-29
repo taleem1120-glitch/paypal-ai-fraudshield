@@ -99,6 +99,24 @@ class PostgreSQLRLSTests(unittest.TestCase):
             finally:
                 owner.execute("REVOKE UPDATE(role) ON tenant_memberships FROM fraudshield_app")
 
+    def test_hosted_runtime_rejects_mutable_evidence_privileges(self):
+        from enterprise_core.deployment import validate_runtime_database
+        for table, grant in (
+            ("case_evidence", "UPDATE(actor_id)"),
+            ("case_evidence", "DELETE"),
+            ("transaction_receipts", "UPDATE(digest)"),
+            ("transaction_receipts", "DELETE"),
+        ):
+            with self.subTest(table=table, grant=grant):
+                with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
+                    owner.execute(f"GRANT {grant} ON {table} TO fraudshield_app")
+                    try:
+                        with self.assertRaisesRegex(RuntimeError, "append-only"):
+                            validate_runtime_database(self.engine)
+                    finally:
+                        owner.execute(f"REVOKE {grant} ON {table} FROM fraudshield_app")
+                validate_runtime_database(self.engine)
+
     def test_rls_hides_other_tenant_rows_even_when_query_is_unscoped(self):
         case = create_case(
             self.session, tenant_id=self.tenant_a, actor_id="integration-test",
