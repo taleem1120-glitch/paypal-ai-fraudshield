@@ -10,6 +10,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: forge-development-pilot
@@ -29,6 +30,21 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
+      - name: Require successful push CI for this exact revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ github.sha }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -eu
+          gh api --method GET "repos/$REPOSITORY/actions/workflows/tests.yml/runs" \
+            -f head_sha="$CANDIDATE_SHA" -f event=push -f status=success --paginate \
+            --jq '.workflow_runs[] | select(.head_branch == "enterprise/fraudshield-enterprise-x-foundation" and .conclusion == "success") | .head_sha' \
+            > "$RUNNER_TEMP/validated-candidates"
+          grep -Fxq "$CANDIDATE_SHA" "$RUNNER_TEMP/validated-candidates" || {
+            echo "Deployment refused: exact revision has no successful push CI."
+            exit 1
+          }
       - name: Install explicitly selected Forge CLI
         env:
           CLI_VERSION: ${{ inputs.forge_cli_version }}
