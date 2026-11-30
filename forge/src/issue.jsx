@@ -1,5 +1,5 @@
 import React, {useEffect, useState} from "react";
-import ForgeReconciler, {Button, Label, Text, TextArea, useProductContext} from "@forge/react";
+import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useProductContext} from "@forge/react";
 import {invokeRemote, requestJira} from "@forge/bridge";
 import {issueReceipt, parseReceipt} from "./receipt.mjs";
 import {lookupReceipts, verifyStored} from "./verification.mjs";
@@ -10,10 +10,11 @@ function Panel({id}) {
   const [choices, setChoices] = useState([]);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(true);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let active = true;
     issueReceipt(requestJira, id).then(value => active && setLinked(value))
-      .catch(() => active && setMessage("Cannot read this issue's receipt."))
+      .catch(() => {if (active) {setFailed(true); setMessage("Cannot read this issue’s receipt.");}})
       .finally(() => active && setBusy(false));
     return () => {active = false;};
   }, [id]);
@@ -21,8 +22,9 @@ function Panel({id}) {
   async function run(action) {
     setBusy(true);
     setMessage("");
+    setFailed(false);
     try { await action(); }
-    catch (error) { setMessage(error.message || "Request failed."); }
+    catch (error) { setFailed(true); setMessage(error.message || "Request failed."); }
     finally { setBusy(false); }
   }
   async function lookup() {
@@ -43,6 +45,7 @@ function Panel({id}) {
     setMessage("Linked. Original bytes verified at " + time);
   }
   return <>
+    <Heading size="medium">FraudShield evidence</Heading>
     <Text>{linked ? "Linked case " + linked.case_id + " · SHA-256 " + linked.sha256 : "No linked receipt displayed."}</Text>
     {linked && <>
       <Label labelFor="saved-receipt">Receipt for the Confluence report</Label>
@@ -67,13 +70,13 @@ function Panel({id}) {
     })}>Open synthetic pilot case</Button>}
     <Text>Enter a FraudShield case UUID to find its latest 20 items, or paste an exact receipt. Linking replaces this issue's visible reference.</Text>
     <Label labelFor="evidence-input">Case UUID or receipt JSON</Label>
-    <TextArea id="evidence-input" value={input} isDisabled={busy} onChange={event => {setInput(event.target.value); setChoices([]);}} />
+    <TextArea id="evidence-input" value={input} isDisabled={busy} onChange={event => {setInput(event.target.value); setChoices([]); setMessage(""); setFailed(false);}} />
     <Button isDisabled={busy || !input.trim()} onClick={() => run(lookup)}>Find evidence</Button>
     {choices.map(item => <React.Fragment key={item.sha256}>
       <Text>{item.sha256}</Text>
       <Button isDisabled={busy} onClick={() => run(() => link(item))}>Verify and link</Button>
     </React.Fragment>)}
-    <Text>{busy ? "Working… Please keep this panel open." : message}</Text>
+    {busy ? <Text>Working… Please keep this panel open.</Text> : message && <SectionMessage appearance={failed ? "warning" : "information"}><Text>{message}</Text></SectionMessage>}
     <Text>Verification confirms stored bytes match the digest, not the authenticity of the source or a fraud verdict.</Text>
   </>;
 }
