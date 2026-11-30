@@ -51,3 +51,42 @@ def demonstration_cases():
         (850.0, "USD", False, False, True),
         (2000.0, "USD", False, True, False),
     ]
+
+
+def evaluate_labeled_predictions(samples):
+    """Evaluate held-out, externally labeled decisions; never infer labels from scores.
+
+    Each record is (currency, verified_fraud: bool, flagged: bool | None).
+    None denotes abstention. Metrics are conditional on non-abstained records;
+    coverage and class-specific abstentions are reported separately.
+    No training, network requests, or customer identifiers are involved.
+    """
+    groups = {}
+    for currency, label, prediction in samples:
+        if not isinstance(currency, str) or len(currency) != 3 or not currency.isascii() or not currency.isalpha() or currency != currency.upper():
+            raise ValueError("Currency must be an uppercase three-letter code.")
+        if type(label) is not bool or (prediction is not None and type(prediction) is not bool):
+            raise ValueError("Verified labels and decisions must be boolean; decisions may abstain.")
+        counts = groups.setdefault(currency, dict(tp=0, fp=0, tn=0, fn=0,
+                                                   abstained_fraud=0, abstained_legitimate=0))
+        key = ("abstained_fraud" if label else "abstained_legitimate") if prediction is None else (
+            ("tp" if label else "fp") if prediction else ("fn" if label else "tn"))
+        counts[key] += 1
+    if not groups:
+        raise ValueError("At least one labeled prediction is required.")
+
+    def ratio(n, d):
+        return n / d if d else None
+
+    def summarize(c):
+        tp, fp, tn, fn = (c[k] for k in ("tp", "fp", "tn", "fn"))
+        decided = tp + fp + tn + fn
+        total = sum(c.values())
+        return {**c, "total": total, "coverage": ratio(decided, total),
+                "precision": ratio(tp, tp + fp), "recall_decided": ratio(tp, tp + fn),
+                "recall_all_fraud": ratio(tp, tp + fn + c["abstained_fraud"]),
+                "false_positive_rate_decided": ratio(fp, fp + tn),
+                "f1_decided": ratio(2 * tp, 2 * tp + fp + fn)}
+    overall = {key: sum(c[key] for c in groups.values()) for key in next(iter(groups.values()))}
+    return {"overall": summarize(overall),
+            "by_currency": {key: summarize(groups[key]) for key in sorted(groups)}}
