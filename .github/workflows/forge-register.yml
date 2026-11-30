@@ -5,6 +5,7 @@ on:
       developer_space_id:
         description: ATHARNEX developer space ID
         required: true
+        default: '6ed37036-efa4-4aaa-b76d-3394a8cada91'
         type: string
       register:
         description: Register once after checking console for existing app
@@ -44,10 +45,10 @@ jobs:
           set -eu
           : "${FORGE_EMAIL:?Missing email secret}"
           : "${FORGE_API_TOKEN:?Missing token secret}"
-          forge developer-spaces list --non-interactive
+          forge developer-spaces list --json
           if [ "$REGISTER" != true ]; then exit 0; fi
           test -z "$EXISTING_ID" || { echo "App ID already configured; refusing duplicate registration"; exit 1; }
-          test -n "$SPACE"
+          test "$SPACE" = "6ed37036-efa4-4aaa-b76d-3394a8cada91" || { echo "Unexpected developer space"; exit 1; }
           forge register "FraudShield Enterprise X" --developer-space-id "$SPACE" --non-interactive
           python3 - <<'PY'
           import re, pathlib, os
