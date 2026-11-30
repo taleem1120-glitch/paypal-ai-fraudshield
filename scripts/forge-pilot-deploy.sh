@@ -6,16 +6,29 @@ set -euo pipefail
 : "${FRAUDSHIELD_FORGE_REMOTE_URL:?Hosted HTTPS evidence API required}"
 python3 - <<'PY'
 import os, re
+from uuid import UUID
 from urllib.parse import urlsplit
 app = os.environ["FRAUDSHIELD_FORGE_APP_ID"]
 if not re.fullmatch(r"ari:cloud:ecosystem::app/[0-9a-fA-F-]{36}", app):
     raise SystemExit("Invalid app ARI")
+try:
+    app_uuid = UUID(app.rsplit("/", 1)[1])
+except ValueError:
+    raise SystemExit("Invalid app UUID") from None
+if app_uuid.int in (0, 0x40008000000000000001):
+    raise SystemExit("Placeholder app UUID is not allowed")
 url = urlsplit(os.environ["FRAUDSHIELD_FORGE_REMOTE_URL"])
 if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment or url.path not in ("", "/"):
     raise SystemExit("Use an HTTPS origin without credentials or path")
 if url.hostname in ("localhost", "evidence.example.com") or url.hostname.endswith((".invalid", ".example")):
     raise SystemExit("A real hosted remote is required")
 PY
+# Confirm TLS, reachability and authentication before publishing a remote.
+status=$(curl --silent --show-error --max-time 15 --proto '=https' --output /dev/null --write-out '%{http_code}' "${FRAUDSHIELD_FORGE_REMOTE_URL%/}/cases")
+if [ "$status" != 401 ]; then
+    echo "Remote preflight failed: expected HTTP 401 without credentials."
+    exit 1
+fi
 cd "$(dirname "$0")/../forge"
 npm ci --ignore-scripts --no-audit --no-fund
 npm test
