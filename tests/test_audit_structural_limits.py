@@ -1,6 +1,6 @@
 import json
 import unittest
-from audit_reporting import calculate_sha256
+from audit_reporting import calculate_sha256, create_audit_report, export_audit_json
 from audit_verification import verify_uploaded_audit
 
 
@@ -26,6 +26,28 @@ class AuditStructuralLimitsTests(unittest.TestCase):
                     b'{"x":1,"x":2}'):
             self.assertFalse(verify_uploaded_audit(raw)[0])
 
-    def test_ordinary_digest_remains_supported(self):
-        self.assertTrue(verify_uploaded_audit(
+    def test_unknown_self_hashed_schema_rejected(self):
+        self.assertFalse(verify_uploaded_audit(
             signed_content({"schema": "legacy", "data": "دليل"}))[0])
+
+    def test_generated_standard_report_supported(self):
+        report = create_audit_report({"Source": "Synthetic demonstration",
+                                      "Amount": "20", "Currency": "USD"},
+                                     0, False, 0.1, "Low", "Review", [])
+        self.assertTrue(verify_uploaded_audit(export_audit_json(report).encode())[0])
+
+    def test_pilot_and_intake_supported(self):
+        pilot = {"schema": "fraudshield-pilot-v1", "source": "synthetic pilot",
+                 "assessment": {"source": "synthetic_manual_indicators",
+                                "rule_score": 0, "reason_codes": []}}
+        intake = {"schema": "fraudshield-intake-v1", "request_id": "sample",
+                  "transaction": {"amount": "20", "currency": "USD",
+                                  "country_mismatch": None, "new_account": False,
+                                  "unusual_activity": False},
+                  "assessment": {"policy": "manual-usd-v1", "input_source": "caller",
+                                 "risk_band": "abstain", "reason_codes": []}}
+        for report in (pilot, intake):
+            self.assertTrue(verify_uploaded_audit(signed_content(report))[0])
+            report["assessment"] = {}
+            self.assertFalse(verify_uploaded_audit(signed_content(report))[0])
+
