@@ -16,6 +16,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:16
@@ -102,7 +103,7 @@ jobs:
         run: |
           set -eu
           docker build -f deploy/evidence.Dockerfile -t fraudshield-evidence .
-          container=$(docker run -d --network host -e PORT=8731 \
+          container=$(docker run -d --network host --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL --security-opt no-new-privileges -e PORT=8731 \
             -e FRAUDSHIELD_DATABASE_URL -e FRAUDSHIELD_AUTH0_DOMAIN \
             -e FRAUDSHIELD_AUTH0_API_AUDIENCE -e FRAUDSHIELD_AUTH0_ORGANIZATION \
             -e FRAUDSHIELD_OIDC_ISSUER -e FRAUDSHIELD_DEFAULT_TENANT_ID fraudshield-evidence)
@@ -110,7 +111,8 @@ jobs:
           for attempt in $(seq 1 30); do
             status=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8731/cases) || true
             if [ "$status" = 401 ]; then
-              echo "Packaged API is reachable and requires authentication."
+              test "$(docker exec "$container" id -u)" = 65532
+              echo "Packaged API is reachable, non-root and requires authentication."
               exit 0
             fi
             sleep 1
