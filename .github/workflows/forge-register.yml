@@ -51,7 +51,7 @@ jobs:
           if [ "$REGISTER" != true ]; then exit 0; fi
           test -z "$EXISTING_ID" || { echo "App ID already configured; refusing duplicate registration"; exit 1; }
           test "$SPACE" = "6ed37036-efa4-4aaa-b76d-3394a8cada91" || { echo "Unexpected developer space"; exit 1; }
-          forge register "FraudShield Enterprise X" --developer-space-id "$SPACE" --non-interactive
+          forge register "FraudShield Enterprise X" --developer-space-id "$SPACE" --accept-terms --non-interactive
           python3 - <<'PY'
           import re, pathlib, os
           text = pathlib.Path("manifest.yml").read_text()
