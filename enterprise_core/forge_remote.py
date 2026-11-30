@@ -5,7 +5,7 @@ import json
 import os
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Response
 import jwt
 from sqlalchemy import select
 
@@ -106,11 +106,13 @@ def router(sessions, tenant):
         return {"case_id":str(case_id), "sha256":digest, "verified":True,
                 "checked_at":datetime.now(timezone.utc).isoformat()}
     @routes.post("/{case_id}/receipts/{digest}/verify")
-    def verify(case_id: UUID, digest: str, response: Response, principal=Depends(forge_identity)):
+    def verify(case_id: UUID, response: Response, digest: str = Path(pattern=r"^[0-9a-f]{64}$"),
+               principal=Depends(forge_identity)):
         return verify_original(case_id, digest, response, principal)
 
     @routes.post("/{case_id}/receipts/{digest}/report-verify")
-    def verify_report(case_id: UUID, digest: str, response: Response, principal=Depends(report_identity)):
+    def verify_report(case_id: UUID, response: Response, digest: str = Path(pattern=r"^[0-9a-f]{64}$"),
+                      principal=Depends(report_identity)):
         return verify_original(case_id, digest, response, principal)
 
     return routes
