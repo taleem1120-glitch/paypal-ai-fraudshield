@@ -8,7 +8,9 @@ RUN python -m pip install --no-cache-dir --disable-pip-version-check --upgrade p
         auth0-api-python fastapi uvicorn sqlalchemy 'psycopg[binary]' 'PyJWT[crypto]' \
     && python -m pip uninstall -y setuptools wheel jaraco.context backports.tarfile \
     && python -m pip check \
-    && rm -rf /usr/local/lib/python3.11/ensurepip
+    && rm -rf /usr/local/lib/python3.11/ensurepip \
+    && python -m pip uninstall -y pip \
+    && python -c 'import importlib.util; assert all(importlib.util.find_spec(p) is None for p in ("pip", "setuptools", "wheel", "ensurepip"))'
 COPY enterprise_core ./enterprise_core
 COPY audit_reporting.py audit_verification.py risk_intelligence.py ./
 USER 65532:65532
