@@ -95,3 +95,17 @@ class TransactionReceipt(Base):
     case_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     request_id: Mapped[str] = mapped_column(String(36), primary_key=True)
     digest: Mapped[str] = mapped_column(String(64))
+
+
+# Defense in depth for ordinary ORM operations. Database grants remain the
+# authoritative control for bulk SQL and direct database access.
+@event.listens_for(CaseEvidence, "before_update")
+@event.listens_for(TransactionReceipt, "before_update")
+def _reject_preserved_update(mapper, connection, target):
+    raise ValueError("Preserved evidence and transaction receipts are immutable.")
+
+
+@event.listens_for(CaseEvidence, "before_delete")
+@event.listens_for(TransactionReceipt, "before_delete")
+def _reject_preserved_delete(mapper, connection, target):
+    raise ValueError("Preserved evidence and transaction receipts cannot be deleted.")
