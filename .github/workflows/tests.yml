@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - phase-1-fraudshield-hardening
+      - enterprise/fraudshield-enterprise-x-foundation
   pull_request:
     branches:
       - main
@@ -15,20 +16,146 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: fraudshield_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fraudshield_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      FRAUDSHIELD_TEST_POSTGRES_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/fraudshield_test
+      FRAUDSHIELD_TEST_POSTGRES_APP_URL: postgresql://fraudshield_app:fraudshield_test_password@localhost:5432/fraudshield_test
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
       - name: Install dependencies
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r enterprise-requirements.lock
+
+      - name: Use backup clients from the PostgreSQL service image
+        env:
+          PG_SERVICE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/pg16-bin"
+          for client in pg_dump pg_restore; do
+            printf '#!/bin/sh\nexec docker exec -i -e PGPASSWORD "$PG_SERVICE_CONTAINER" %s "$@"\n' "$client" > "$RUNNER_TEMP/pg16-bin/$client"
+            chmod +x "$RUNNER_TEMP/pg16-bin/$client"
+            "$RUNNER_TEMP/pg16-bin/$client" --version
+          done
+          echo "PG_SERVICE_CONTAINER=$PG_SERVICE_CONTAINER" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP/pg16-bin" >> "$GITHUB_PATH"
 
       - name: Run regression tests
         run: python -m unittest discover -s tests -v
 
       - name: Check Python compilation
-        run: python -m compileall -q app.py pages scoring.py transactions.py paypal_sandbox.py paypal_simulator.py audit_reporting.py audit_verification.py risk_intelligence.py evaluation.py batch_triage.py review_queue.py
+        run: python -m compileall -q app.py pages scoring.py transactions.py paypal_sandbox.py paypal_simulator.py audit_reporting.py audit_verification.py risk_intelligence.py evaluation.py batch_triage.py review_queue.py enterprise_core
+
+      - name: Set up Node for Forge
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+
+      - name: Check Forge receipt contracts
+        run: node --test forge/test/*.test.mjs
+
+      - name: Install locked Forge dependencies
+        working-directory: forge
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Audit locked Forge dependencies
+        working-directory: forge
+        run: npm audit --audit-level=high
+
+      - name: Audit Python dependencies
+        run: |
+          python -m pip install pip-audit
+          python -m pip_audit -r enterprise-requirements.lock --no-deps --disable-pip
+
+      - name: Validate Forge manifest with a synthetic remote
+        working-directory: forge
+        env:
+          FRAUDSHIELD_FORGE_APP_ID: ari:cloud:ecosystem::app/00000000-0000-4000-8000-000000000001
+          FRAUDSHIELD_FORGE_REMOTE_URL: https://evidence.example.com
+        run: |
+          node -e "require('@forge/manifest').validate().then(r => { if (!r.success) { console.error(r.errors); process.exitCode = 1; } })"
+
+      - name: Bundle both Forge views
+        working-directory: forge
+        run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --outdir="$RUNNER_TEMP/fraudshield-forge"
+
+      - name: Check installed Python dependency consistency
+        run: python -m pip check
+
+      - name: Start packaged evidence API against the migrated database
+        if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
+        env:
+          FRAUDSHIELD_DATABASE_URL: postgresql+psycopg://fraudshield_app:fraudshield_test_password@127.0.0.1:5432/fraudshield_test
+          FRAUDSHIELD_AUTH0_DOMAIN: pilot.invalid
+          FRAUDSHIELD_AUTH0_API_AUDIENCE: pilot-api
+          FRAUDSHIELD_AUTH0_ORGANIZATION: org_test
+          FRAUDSHIELD_OIDC_ISSUER: https://pilot.invalid/
+          FRAUDSHIELD_DEFAULT_TENANT_ID: 00000000-0000-4000-8000-000000000001
+        run: |
+          set -eu
+          docker build -f deploy/evidence.Dockerfile -t fraudshield-evidence .
+          container=$(docker run -d --network host --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL --security-opt no-new-privileges -e PORT=8731 \
+            -e FRAUDSHIELD_DATABASE_URL -e FRAUDSHIELD_AUTH0_DOMAIN \
+            -e FRAUDSHIELD_AUTH0_API_AUDIENCE -e FRAUDSHIELD_AUTH0_ORGANIZATION \
+            -e FRAUDSHIELD_OIDC_ISSUER -e FRAUDSHIELD_DEFAULT_TENANT_ID fraudshield-evidence)
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for attempt in $(seq 1 30); do
+            status=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8731/cases) || true
+            if [ "$status" = 401 ]; then
+              test "$(docker exec "$container" id -u)" = 65532
+              test "$(docker inspect --format='{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
+              docker exec "$container" python -c 'import importlib.util; assert all(importlib.util.find_spec(p) is None for p in ("pip", "setuptools", "wheel", "ensurepip")); import auth0_api_python, fastapi, uvicorn, sqlalchemy, psycopg, jwt'
+              docker exec "$container" sh -c 'find /usr/local /usr/lib -iname "*setuptools*" -o -iname "*.whl"'
+              curl --fail --silent --max-time 5 http://127.0.0.1:8731/openapi.json > "$RUNNER_TEMP/fraudshield-openapi.json"
+              python -c 'import json,sys; p=json.load(open(sys.argv[1]))["paths"]; assert "/cases" in p and "/forge/cases/pilot" in p' "$RUNNER_TEMP/fraudshield-openapi.json"
+              echo "Packaged API is reachable, non-root and requires authentication."
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1
+
+      - name: Scan packaged evidence API image
+        if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: fraudshield-evidence
+          format: json
+          output: fraudshield-trivy.json
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+          vuln-type: os,library
+
+      - name: Preserve candidate security evidence
+        if: always() && (startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/')))
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fraudshield-security-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            fraudshield-trivy.json
+            ${{ runner.temp }}/fraudshield-openapi.json
+          if-no-files-found: warn
+          retention-days: 30

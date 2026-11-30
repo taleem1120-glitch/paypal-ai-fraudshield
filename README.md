@@ -151,3 +151,39 @@ API tests use fictional data and mocked transport; they do not require credentia
 The GitHub Actions workflow runs these checks without secrets. Live sandbox integration
 and browser checks require a separately configured environment. Keep credentials in
 Streamlit secrets, never in source control.
+
+
+## FraudShield Enterprise X — separate development track
+
+An investigation and evidence handoff workbench for payment risk review teams.
+The enterprise branch is separate from the PayPal AI Hackathon prototype on main;
+the existing live demo is not evidence of a deployed enterprise service.
+
+### Implemented capabilities
+
+- Auth0-protected investigation API and tenant-scoped case persistence.
+- PostgreSQL forced row-level security and restricted runtime-role preflight.
+- Original evidence preservation, SHA-256 receipts and append-only custody events.
+- Transaction intake with stable request identifiers and conflict detection.
+- Jira issue receipt panel and Confluence evidence verification macro.
+- Explainable manual USD risk rules and abstention for unsupported or incomplete inputs.
+- Offline labeled evaluation with coverage, precision, recall and false-positive rates.
+- Container packaging and automated PostgreSQL, restore and Forge checks.
+
+### Release status
+
+This is a pilot candidate, not a certified production release. Live Auth0 and
+Forge installation, independent security review, authorized labeled benchmark
+and buyer acceptance are outstanding. Never use synthetic results as real fraud
+accuracy or upload real customer data to the prototype.
+
+### Documentation
+
+- [Pilot and deployment](docs/enterprise/PILOT.md)
+- [Forge installation and verification](docs/enterprise/FORGE_VERIFICATION.md)
+- [Release acceptance and benchmark protocol](docs/enterprise/RELEASE_ACCEPTANCE.md)
+- [Architecture](docs/enterprise/ARCHITECTURE.md)
+- [Threat model](docs/enterprise/THREAT_MODEL.md)
+
+The MIT license applies. Commercial services may include deployment,
+integration, training and support; no customer agreement is implied.
