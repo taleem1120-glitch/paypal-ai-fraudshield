@@ -334,6 +334,15 @@ class EnterpriseAPITests(unittest.TestCase):
                              ("/assignment",{"subject":"alice","role":"tenant_admin"})):
             self.assertEqual(self.api.put(f"/cases/{case}"+suffix,headers=headers,json=body).status_code,422)
 
+    def test_validation_errors_do_not_reflect_sensitive_inputs(self):
+        marker = "synthetic-private-marker"
+        response = self.api.post("/cases", headers=self.headers(),
+                                 json={"title": "Test", marker: marker})
+        self.assertEqual(response.status_code, 422)
+        self.assertNotIn(marker, response.text)
+        self.assertEqual(response.headers.get("cache-control"), "no-store")
+        self.assertEqual(response.json(), {"detail": "Invalid request. Check the API schema."})
+
     def test_sensitive_responses_are_not_cacheable(self):
         headers = self.headers()
         for response in (
