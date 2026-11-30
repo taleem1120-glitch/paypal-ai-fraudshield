@@ -46,6 +46,19 @@ class RenderBootstrapTests(unittest.TestCase):
                 engine.return_value.dispose.assert_called_once()
                 execute.assert_not_called()
 
+    def test_invalid_port_rejected_before_database_access(self):
+        for port in ("0", "65536", "not-a-port"):
+            with self.subTest(port=port), patch.dict(os.environ, {**self.settings, "PORT": port}, clear=True):
+                with patch.object(launcher, "make_engine") as engine:
+                    with self.assertRaises((ValueError, RuntimeError)):
+                        launcher.main()
+                    engine.assert_not_called()
+
+    def test_ambiguous_secret_rejected(self):
+        with patch.dict(os.environ, {"EXAMPLE_SECRET": " secret "}, clear=True):
+            with self.assertRaises(RuntimeError):
+                launcher.required("EXAMPLE_SECRET")
+
     def test_secure_configuration_and_start(self):
         previous = os.getcwd()
         with tempfile.TemporaryDirectory() as directory:
