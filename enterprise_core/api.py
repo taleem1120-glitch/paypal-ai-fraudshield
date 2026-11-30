@@ -125,7 +125,16 @@ def create_app(*, hosted=False):
 
     @app.middleware("http")
     async def protect_sensitive_responses(request, call_next):
-        response = await call_next(request)
+        # Reject oversized declared requests before parsing or authentication.
+        # The upload stream and trusted ingress also enforce actual byte limits.
+        length = request.headers.get("content-length")
+        if length is not None and (not length.isascii() or not length.isdecimal()
+                                   or len(length) > 20):
+            response = JSONResponse({"detail": "Invalid content length."}, status_code=400)
+        elif length is not None and int(length) > MAX_AUDIT_BYTES:
+            response = JSONResponse({"detail": "Request exceeds 1 MiB."}, status_code=413)
+        else:
+            response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
