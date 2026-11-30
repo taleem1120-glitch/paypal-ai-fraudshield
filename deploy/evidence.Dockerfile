@@ -1,8 +1,11 @@
-FROM python:3.11-slim
+FROM python:3.11-slim-bookworm
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PORT=8000
 WORKDIR /app
 COPY enterprise-requirements.lock .
-RUN pip install --no-cache-dir --disable-pip-version-check -r enterprise-requirements.lock
+RUN python -m pip install --no-cache-dir --disable-pip-version-check --upgrade pip setuptools 'wheel>=0.46.2' 'jaraco.context>=6.1.0' \
+    && python -m pip install --no-cache-dir --disable-pip-version-check -r enterprise-requirements.lock \
+    && python -m pip check
 COPY enterprise_core ./enterprise_core
 COPY audit_reporting.py audit_verification.py risk_intelligence.py ./
 USER 65532:65532
