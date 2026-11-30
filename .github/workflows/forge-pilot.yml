@@ -1,0 +1,45 @@
+name: Forge pilot deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      forge_cli_version:
+        description: Exact approved Forge CLI version (no ranges)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: forge-development-pilot
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/enterprise/fraudshield-enterprise-x-foundation'
+    environment: forge-pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install explicitly selected Forge CLI
+        env:
+          CLI_VERSION: ${{ inputs.forge_cli_version }}
+        run: |
+          set -eu
+          [[ "$CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm install --global "@forge/cli@$CLI_VERSION"
+      - name: Deploy to development only
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+          FRAUDSHIELD_FORGE_APP_ID: ${{ vars.FRAUDSHIELD_FORGE_APP_ID }}
+          FRAUDSHIELD_FORGE_REMOTE_URL: ${{ vars.FRAUDSHIELD_FORGE_REMOTE_URL }}
+        run: bash scripts/forge-pilot-deploy.sh
