@@ -1,5 +1,6 @@
 """Offline, synthetic-only model diagnostics; not a validated fraud benchmark."""
 from dataclasses import dataclass
+from math import sqrt
 
 
 @dataclass(frozen=True)
@@ -78,6 +79,16 @@ def evaluate_labeled_predictions(samples):
     def ratio(n, d):
         return n / d if d else None
 
+    def wilson(n, d):
+        if not d:
+            return None
+        z = 1.959963984540054
+        p = n / d
+        denominator = 1 + z*z/d
+        center = (p + z*z/(2*d))/denominator
+        margin = z*sqrt(p*(1-p)/d + z*z/(4*d*d))/denominator
+        return [max(0.0, center-margin), min(1.0, center+margin)]
+
     def summarize(c):
         tp, fp, tn, fn = (c[k] for k in ("tp", "fp", "tn", "fn"))
         decided = tp + fp + tn + fn
@@ -86,7 +97,14 @@ def evaluate_labeled_predictions(samples):
                 "precision": ratio(tp, tp + fp), "recall_decided": ratio(tp, tp + fn),
                 "recall_all_fraud": ratio(tp, tp + fn + c["abstained_fraud"]),
                 "false_positive_rate_decided": ratio(fp, fp + tn),
-                "f1_decided": ratio(2 * tp, 2 * tp + fp + fn)}
+                "f1_decided": ratio(2 * tp, 2 * tp + fp + fn),
+                "false_positive_rate_all_legitimate": ratio(fp, fp + tn + c["abstained_legitimate"]),
+                "fraud_coverage": ratio(tp + fn, tp + fn + c["abstained_fraud"]),
+                "legitimate_coverage": ratio(fp + tn, fp + tn + c["abstained_legitimate"]),
+                "wilson_95": {"precision": wilson(tp, tp + fp),
+                              "recall_all_fraud": wilson(tp, tp + fn + c["abstained_fraud"]),
+                              "false_positive_rate_decided": wilson(fp, fp + tn),
+                              "coverage": wilson(decided, total)}}
     overall = {key: sum(c[key] for c in groups.values()) for key in next(iter(groups.values()))}
     return {"overall": summarize(overall),
             "by_currency": {key: summarize(groups[key]) for key in sorted(groups)}}
