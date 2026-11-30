@@ -125,7 +125,8 @@ jobs:
             if [ "$status" = 401 ]; then
               test "$(docker exec "$container" id -u)" = 65532
               test "$(docker inspect --format='{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
-              docker exec "$container" python -m pip check
+              docker exec "$container" python -c 'import importlib.util; assert all(importlib.util.find_spec(p) is None for p in ("pip", "setuptools", "wheel", "ensurepip")); import auth0_api_python, fastapi, uvicorn, sqlalchemy, psycopg, jwt'
+              docker exec "$container" sh -c 'find /usr/local /usr/lib -iname "*setuptools*" -o -iname "*.whl"'
               curl --fail --silent --max-time 5 http://127.0.0.1:8731/openapi.json > "$RUNNER_TEMP/fraudshield-openapi.json"
               python -c 'import json,sys; p=json.load(open(sys.argv[1]))["paths"]; assert "/cases" in p and "/forge/cases/pilot" in p' "$RUNNER_TEMP/fraudshield-openapi.json"
               echo "Packaged API is reachable, non-root and requires authentication."
@@ -141,7 +142,7 @@ jobs:
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: fraudshield-evidence
-          format: table
+          format: json
           severity: HIGH,CRITICAL
           ignore-unfixed: false
           exit-code: '1'
