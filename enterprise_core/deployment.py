@@ -48,5 +48,9 @@ def validate_runtime_database(engine):
         """))
         if mutable_evidence:
             raise RuntimeError("Runtime evidence, receipts and audit events must be append-only.")
+        if connection.scalar(text("""
+            SELECT pg_catalog.has_table_privilege('public.investigation_cases', 'DELETE')
+        """)):
+            raise RuntimeError("Runtime case deletion must be prohibited.")
         # The API expects the final assignment migration as well as the four base migrations.
         connection.execute(text("SELECT assigned_subject FROM investigation_cases LIMIT 0"))
