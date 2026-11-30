@@ -121,6 +121,17 @@ class PostgreSQLRLSTests(unittest.TestCase):
                         owner.execute(f"REVOKE {grant} ON {table} FROM fraudshield_app")
                 validate_runtime_database(self.engine)
 
+    def test_hosted_runtime_rejects_case_deletion_privilege(self):
+        from enterprise_core.deployment import validate_runtime_database
+        with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
+            owner.execute("GRANT DELETE ON investigation_cases TO fraudshield_app")
+            try:
+                with self.assertRaisesRegex(RuntimeError, "case deletion"):
+                    validate_runtime_database(self.engine)
+            finally:
+                owner.execute("REVOKE DELETE ON investigation_cases FROM fraudshield_app")
+        validate_runtime_database(self.engine)
+
     def test_rls_hides_other_tenant_rows_even_when_query_is_unscoped(self):
         case = create_case(
             self.session, tenant_id=self.tenant_a, actor_id="integration-test",
