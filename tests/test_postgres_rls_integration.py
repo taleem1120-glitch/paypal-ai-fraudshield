@@ -42,10 +42,12 @@ class PostgreSQLRLSTests(unittest.TestCase):
             conn.execute("GRANT CONNECT ON DATABASE fraudshield_test TO fraudshield_app")
             conn.execute("GRANT USAGE ON SCHEMA public TO fraudshield_app")
             conn.execute("""
-                GRANT SELECT, INSERT, UPDATE, DELETE
-                ON investigation_cases, audit_events TO fraudshield_app
+                GRANT SELECT, INSERT, UPDATE
+                ON investigation_cases TO fraudshield_app
             """)
-            conn.execute("GRANT SELECT, INSERT ON case_evidence, transaction_receipts TO fraudshield_app")
+            conn.execute("REVOKE DELETE ON investigation_cases FROM fraudshield_app")
+            conn.execute("REVOKE UPDATE, DELETE ON audit_events FROM fraudshield_app")
+            conn.execute("GRANT SELECT, INSERT ON case_evidence, transaction_receipts, audit_events TO fraudshield_app")
             conn.execute("GRANT SELECT ON tenant_memberships TO fraudshield_app")
         sqlalchemy_app_url = APP_URL.replace("postgresql://", "postgresql+psycopg://", 1)
         cls.engine = create_engine(sqlalchemy_app_url, pool_pre_ping=True, future=True)
@@ -106,6 +108,8 @@ class PostgreSQLRLSTests(unittest.TestCase):
             ("case_evidence", "DELETE"),
             ("transaction_receipts", "UPDATE(digest)"),
             ("transaction_receipts", "DELETE"),
+            ("audit_events", "UPDATE(actor_id)"),
+            ("audit_events", "DELETE"),
         ):
             with self.subTest(table=table, grant=grant):
                 with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
