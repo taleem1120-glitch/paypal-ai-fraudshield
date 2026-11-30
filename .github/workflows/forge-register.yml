@@ -31,6 +31,8 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - run: npm install --global @forge/cli@16.0.0
+      - name: Disable interactive analytics prompt
+        run: forge settings set usage-analytics false
       - name: Verify account and optionally register
         working-directory: forge
         env:
