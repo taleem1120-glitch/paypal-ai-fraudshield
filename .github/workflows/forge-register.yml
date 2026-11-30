@@ -1,0 +1,61 @@
+name: Register Forge application
+on:
+  workflow_dispatch:
+    inputs:
+      developer_space_id:
+        description: ATHARNEX developer space ID
+        required: true
+        type: string
+      register:
+        description: Register once after checking console for existing app
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: forge-registration
+  cancel-in-progress: false
+jobs:
+  register:
+    if: github.ref == 'refs/heads/enterprise/fraudshield-enterprise-x-foundation'
+    environment: forge-pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm install --global @forge/cli@16.0.0
+      - name: Verify account and optionally register
+        working-directory: forge
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+          SPACE: ${{ inputs.developer_space_id }}
+          REGISTER: ${{ inputs.register }}
+          EXISTING_ID: ${{ vars.FRAUDSHIELD_FORGE_APP_ID }}
+          FRAUDSHIELD_FORGE_REMOTE_URL: https://evidence.example.com
+          FRAUDSHIELD_FORGE_APP_ID: ari:cloud:ecosystem::app/00000000-0000-4000-8000-000000000001
+        run: |
+          set -eu
+          : "${FORGE_EMAIL:?Missing email secret}"
+          : "${FORGE_API_TOKEN:?Missing token secret}"
+          forge developer-spaces list --non-interactive
+          if [ "$REGISTER" != true ]; then exit 0; fi
+          test -z "$EXISTING_ID" || { echo "App ID already configured; refusing duplicate registration"; exit 1; }
+          test -n "$SPACE"
+          forge register "FraudShield Enterprise X" --developer-space-id "$SPACE" --non-interactive
+          python3 - <<'PY'
+          import re, pathlib, os
+          text = pathlib.Path("manifest.yml").read_text()
+          match = re.search(r"ari:cloud:ecosystem::app/[0-9a-fA-F-]{36}", text)
+          if not match or match.group() == os.environ["FRAUDSHIELD_FORGE_APP_ID"]:
+              raise SystemExit("No new app ID found; check Developer Console before retrying")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("Registered app ID: " + match.group() + "\n")
+          print("Registered app ID:", match.group())
+          PY
