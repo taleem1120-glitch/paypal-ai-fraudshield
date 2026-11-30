@@ -9,6 +9,7 @@ from auth0_api_python import ApiClient, ApiClientOptions
 from auth0_api_python.errors import AuthServerUnavailableError, BaseAuthError
 from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
 from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.orm.exc import StaleDataError
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
@@ -128,6 +129,11 @@ def create_app(*, hosted=False):
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, exc):
+        # Validation errors must not reflect evidence, secrets or caller-supplied keys.
+        return JSONResponse({"detail": "Invalid request. Check the API schema."}, status_code=422)
 
     @app.exception_handler(AuthorizationDenied)
     async def forbidden(request, exc):
