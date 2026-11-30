@@ -7,6 +7,7 @@ issuer, audience and time validation complete.
 """
 from dataclasses import dataclass
 import os
+from urllib.parse import urlsplit
 from functools import lru_cache
 
 import jwt
@@ -26,14 +27,14 @@ class VerifiedPrincipal:
 
 @lru_cache(maxsize=8)
 def _jwks_client(url: str):
-    return PyJWKClient(url, cache_keys=False)
+    return PyJWKClient(url, cache_keys=False, timeout=3)
 
 
 def authenticate_bearer(authorization_header: str) -> VerifiedPrincipal:
     if not isinstance(authorization_header, str):
         raise AuthenticationDenied("Authentication required.")
     scheme, separator, token = authorization_header.partition(" ")
-    if not separator or scheme.lower() != "bearer" or not token or " " in token:
+    if not separator or scheme.lower() != "bearer" or not token or len(token) > 16384 or any(ch.isspace() for ch in token):
         raise AuthenticationDenied("Authentication required.")
 
     issuer = os.environ.get("FRAUDSHIELD_OIDC_ISSUER", "").strip()
@@ -43,6 +44,13 @@ def authenticate_bearer(authorization_header: str) -> VerifiedPrincipal:
         raise AuthenticationDenied("Authentication service is not configured.")
 
     try:
+        issuer_parts = urlsplit(issuer)
+        jwks_parts = urlsplit(jwks_url)
+        for parts in (issuer_parts, jwks_parts):
+            if (parts.scheme != "https" or not parts.hostname
+                    or parts.username is not None or parts.password is not None
+                    or parts.fragment or parts.query):
+                raise AuthenticationDenied("Authentication service is not configured.")
         signing_key = _jwks_client(jwks_url).get_signing_key_from_jwt(token)
         claims = jwt.decode(
             token,
