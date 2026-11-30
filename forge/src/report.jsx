@@ -1,5 +1,5 @@
 import React, {useState} from "react";
-import ForgeReconciler, {Button, Label, Text, TextArea, useConfig} from "@forge/react";
+import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useConfig} from "@forge/react";
 import {invokeRemote} from "@forge/bridge";
 import {parseReceipt} from "./receipt.mjs";
 import {verifyStored} from "./verification.mjs";
@@ -7,23 +7,28 @@ import {verifyStored} from "./verification.mjs";
 function EvidenceReport({receipt}) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Original has not been checked in this view.");
+  const [status, setStatus] = useState("information");
   async function verify() {
     setBusy(true);
+    setStatus("information");
     setMessage("Checking retained bytes…");
     try {
       const time = await verifyStored(invokeRemote, receipt, "confluence");
+      setStatus("success");
       setMessage("Original bytes matched this receipt at " + time);
     } catch (error) {
+      setStatus("warning");
       setMessage(error.message || "Verification unavailable.");
     } finally {
       setBusy(false);
     }
   }
   return <>
-    <Text>FraudShield evidence reference</Text><Text>Case {receipt.case_id}</Text>
+    <Heading size="medium">FraudShield evidence reference</Heading><Text>Case {receipt.case_id}</Text>
     <Text>Original file SHA-256 {receipt.sha256}</Text>
     <Button onClick={verify} isDisabled={busy}>Verify original</Button>
-    <Text>{message}</Text>
+    <SectionMessage appearance={status}><Text>{message}</Text></SectionMessage>
+    <Text>A matching digest confirms byte equality, not source authenticity or a fraud verdict.</Text>
   </>;
 }
 
