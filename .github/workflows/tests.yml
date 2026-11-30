@@ -100,6 +100,9 @@ jobs:
         working-directory: forge
         run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --outdir="$RUNNER_TEMP/fraudshield-forge"
 
+      - name: Check installed Python dependency consistency
+        run: python -m pip check
+
       - name: Start packaged evidence API against the migrated database
         if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
         env:
@@ -121,6 +124,10 @@ jobs:
             status=$(curl -s --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8731/cases) || true
             if [ "$status" = 401 ]; then
               test "$(docker exec "$container" id -u)" = 65532
+              test "$(docker inspect --format='{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
+              docker exec "$container" python -m pip check
+              curl --fail --silent --max-time 5 http://127.0.0.1:8731/openapi.json > "$RUNNER_TEMP/fraudshield-openapi.json"
+              python -c 'import json,sys; p=json.load(open(sys.argv[1]))["paths"]; assert "/cases" in p and "/forge/cases/pilot" in p' "$RUNNER_TEMP/fraudshield-openapi.json"
               echo "Packaged API is reachable, non-root and requires authentication."
               exit 0
             fi
