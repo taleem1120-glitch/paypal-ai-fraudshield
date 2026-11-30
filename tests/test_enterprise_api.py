@@ -343,6 +343,14 @@ class EnterpriseAPITests(unittest.TestCase):
         self.assertEqual(response.headers.get("cache-control"), "no-store")
         self.assertEqual(response.json(), {"detail": "Invalid request. Check the API schema."})
 
+    def test_declared_request_limit(self):
+        for length, status in (("1048577", 413), ("invalid", 400), ("-1", 400)):
+            with self.subTest(length=length):
+                response = self.api.post("/cases", headers={
+                    **self.headers(), "Content-Length": length}, json={"title": "Test"})
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.headers.get("cache-control"), "no-store")
+
     def test_sensitive_responses_are_not_cacheable(self):
         headers = self.headers()
         for response in (
