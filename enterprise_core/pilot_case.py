@@ -24,7 +24,10 @@ def open_pilot_case(session, principal, tenant):
     stmt = insert(InvestigationCase).values(id=case_id, tenant_id=tenant,
         title="Synthetic pilot · checkout review",
         description="Fictional USD checkout used for evidence handoff.")
-    added = session.scalar(stmt.on_conflict_do_nothing(index_elements=["id"]).returning(InvestigationCase.id))
+    # Both the primary key and the tenant/case composite key can arbitrate
+    # concurrent retries. Handle either unique conflict without an UPDATE;
+    # preserve() still requires the exact tenant-scoped case to exist.
+    added = session.scalar(stmt.on_conflict_do_nothing().returning(InvestigationCase.id))
     if added:
         session.add(AuditEvent(tenant_id=tenant, actor_id=ctx.subject_id, object_type="case",
                                object_id=case_id, event_type="case.created",
