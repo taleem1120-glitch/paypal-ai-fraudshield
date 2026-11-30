@@ -1,0 +1,31 @@
+# Free pilot workbench only; no paid resources or database creation.
+services:
+  - type: web
+    name: fraudshield-enterprise-x
+    runtime: python
+    branch: enterprise/fraudshield-enterprise-x-foundation
+    region: ohio
+    plan: free
+    autoDeployTrigger: 'off'
+    buildCommand: python -m pip install -r enterprise-requirements.lock && python -m pip check
+    startCommand: python -m deploy.render_streamlit
+    healthCheckPath: /_stcore/health
+    envVars:
+      - key: PYTHON_VERSION
+        value: '3.11.14'
+      - key: FRAUDSHIELD_ENTERPRISE_AUTH_ENABLED
+        value: 'true'
+      - key: FRAUDSHIELD_DATABASE_URL
+        sync: false
+      - key: FRAUDSHIELD_OIDC_ISSUER
+        value: 'https://dev-l1av4rkf73xbww6t.us.auth0.com/'
+      - key: FRAUDSHIELD_OIDC_AUDIENCE
+        sync: false
+      - key: FRAUDSHIELD_OIDC_CLIENT_SECRET
+        sync: false
+      - key: FRAUDSHIELD_DEFAULT_TENANT_ID
+        sync: false
+      - key: FRAUDSHIELD_AUTH0_ORGANIZATION
+        sync: false
+      - key: FRAUDSHIELD_COOKIE_SECRET
+        generateValue: true
