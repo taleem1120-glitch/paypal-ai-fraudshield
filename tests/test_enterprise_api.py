@@ -211,6 +211,13 @@ class EnterpriseAPITests(unittest.TestCase):
         with patch.dict(os.environ, {"FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID": "confluence-install"}):
             report_headers = invocation(app=report_app)
             self.assertEqual(self.api.post(report_url, headers=report_headers).status_code, 200)
+            for malformed in ("invalid", "A"*64, "0"*63, "0"*65):
+                with self.subTest(digest=malformed):
+                    bad = path + "/" + malformed
+                    self.assertEqual(self.api.post(bad+"/verify", headers=invocation()).status_code, 422)
+                    self.assertEqual(self.api.post(bad+"/report-verify", headers=report_headers).status_code, 422)
+            self.assertEqual(self.api.post(path+"/"+"0"*64+"/verify", headers=invocation()).status_code, 404)
+            self.assertEqual(self.api.post(path+"/"+"0"*64+"/report-verify", headers=report_headers).status_code, 404)
             self.assertEqual(self.api.post(report_url, headers=invocation()).status_code, 403)
             self.assertEqual(self.api.post(url, headers=report_headers).status_code, 403)
             self.assertEqual(self.api.post("/forge/cases/pilot", headers=report_headers).status_code, 403)
