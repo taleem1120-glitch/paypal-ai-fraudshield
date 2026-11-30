@@ -143,7 +143,19 @@ jobs:
         with:
           image-ref: fraudshield-evidence
           format: json
+          output: fraudshield-trivy.json
           severity: HIGH,CRITICAL
           ignore-unfixed: false
           exit-code: '1'
           vuln-type: os,library
+
+      - name: Preserve candidate security evidence
+        if: always() && (startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/')))
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: fraudshield-security-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            fraudshield-trivy.json
+            ${{ runner.temp }}/fraudshield-openapi.json
+          if-no-files-found: warn
+          retention-days: 30
