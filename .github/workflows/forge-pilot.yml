@@ -52,6 +52,8 @@ jobs:
           set -eu
           [[ "$CLI_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           npm install --global "@forge/cli@$CLI_VERSION"
+      - name: Disable interactive analytics prompt
+        run: forge settings set usage-analytics false
       - name: Deploy to development only
         env:
           FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
