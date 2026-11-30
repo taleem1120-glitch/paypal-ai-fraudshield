@@ -12,8 +12,8 @@ from enterprise_core.deployment import validate_runtime_database
 
 
 def required(name):
-    value = os.environ.get(name, "").strip()
-    if not value:
+    value = os.environ.get(name, "")
+    if not value or value != value.strip():
         raise RuntimeError(f"Missing required setting: {name}")
     return value
 
@@ -34,9 +34,12 @@ def main():
     database = make_url(required("FRAUDSHIELD_DATABASE_URL"))
     if database.drivername == "postgresql":
         database = database.set(drivername="postgresql+psycopg")
-    if database.drivername != "postgresql+psycopg" or database.query.get("sslmode") not in ("require", "verify-ca", "verify-full"):
+    if database.drivername != "postgresql+psycopg" or not database.host or database.query.get("sslmode") not in ("require", "verify-ca", "verify-full"):
         raise RuntimeError("A TLS-protected PostgreSQL psycopg connection is required.")
     os.environ["FRAUDSHIELD_DATABASE_URL"] = database.render_as_string(hide_password=False)
+    port = int(required("PORT"))
+    if not 1 <= port <= 65535:
+        raise RuntimeError("Invalid service port.")
     engine = make_engine()
     try:
         validate_runtime_database(engine)
@@ -59,7 +62,6 @@ def main():
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         os.fchmod(handle.fileno(), 0o600)
         handle.write(content)
-    port = int(required("PORT"))
     os.execv(sys.executable, [sys.executable, "-m", "streamlit", "run", "app.py",
                               "--server.address=0.0.0.0", f"--server.port={port}"])
 
