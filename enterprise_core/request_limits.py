@@ -1,11 +1,15 @@
 """Bound actual HTTP request bytes before application JSON parsing."""
+import asyncio
 import json
 
 
 class BoundedRequestBody:
-    def __init__(self, app, max_bytes=1048576):
+    def __init__(self, app, max_bytes=1048576, read_timeout=15, max_inflight=32):
         self.app = app
         self.max_bytes = max_bytes
+        self.read_timeout = read_timeout
+        self.max_inflight = max_inflight
+        self.inflight = 0
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
@@ -25,6 +29,23 @@ class BoundedRequestBody:
         declared = int(lengths[0]) if lengths else None
         if declared is not None and declared > self.max_bytes:
             return await reject(413, "Request exceeds 1 MiB.")
+        if self.inflight >= self.max_inflight:
+            return await reject(503, "Request capacity temporarily exhausted.")
+        self.inflight += 1
+        try:
+            async with asyncio.timeout(self.read_timeout):
+                payload = await self._read_body(receive, declared, reject)
+        except TimeoutError:
+            # Only the ingestion phase may time out; downstream work is outside this deadline.
+            await reject(408, "Request body timeout.")
+            return
+        else:
+            if payload is not None:
+                await self._forward(scope, receive, send, payload)
+        finally:
+            self.inflight -= 1
+
+    async def _read_body(self, receive, declared, reject):
         body = bytearray()
         while True:
             message = await receive()
@@ -40,8 +61,9 @@ class BoundedRequestBody:
                 break
         if declared is not None and declared != len(body):
             return await reject(400, "Invalid content length.")
-        payload = bytes(body)
-        del body
+        return bytes(body)
+
+    async def _forward(self, scope, receive, send, payload):
         delivered = False
 
         async def replay():
