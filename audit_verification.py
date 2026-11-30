@@ -118,6 +118,44 @@ def _verify_document(document):
         if verify_v2_audit(document):
             return True, "Synthetic v2 report: case and report SHA-256 digests match (not proof of authenticity)."
         return False, "Synthetic v2 report is invalid or its case/report digest does not match."
-    if verify_audit_report(document):
-        return True, "Standard report content matches its embedded SHA-256 digest."
+    if _supported_standard_shape(document) and verify_audit_report(document):
+        return True, "Supported report content matches its embedded SHA-256 digest (not proof of authenticity)."
     return False, "Unsupported audit format, digest mismatch, or malformed audit report."
+
+
+def _supported_standard_shape(document):
+    schema = document.get("schema")
+    if schema == "fraudshield-intake-v1":
+        tx = document.get("transaction")
+        assessment = document.get("assessment")
+        return (isinstance(document.get("request_id"), str)
+                and isinstance(tx, dict) and isinstance(assessment, dict)
+                and isinstance(tx.get("amount"), str)
+                and isinstance(tx.get("currency"), str)
+                and all(key in tx and (tx[key] is None or type(tx[key]) is bool)
+                        for key in ("country_mismatch", "new_account", "unusual_activity"))
+                and assessment.get("policy") == "manual-usd-v1"
+                and assessment.get("input_source") == "caller"
+                and isinstance(assessment.get("reason_codes"), list)
+                and assessment.get("risk_band") in ("abstain", "high", "medium", "low_indicated"))
+    if schema == "fraudshield-pilot-v1":
+        assessment = document.get("assessment")
+        return (document.get("source") == "synthetic pilot"
+                and isinstance(assessment, dict)
+                and assessment.get("source") == "synthetic_manual_indicators"
+                and type(assessment.get("rule_score")) is int
+                and 0 <= assessment["rule_score"] <= 100
+                and isinstance(assessment.get("reason_codes"), list))
+    if schema is not None or document.get("schema_version") != "1.0":
+        return False
+    risk = document.get("risk_analysis")
+    tx = document.get("transaction")
+    return (all(isinstance(document.get(key), str) for key in
+                ("analysis_id", "generated_at_utc", "source", "limitations"))
+            and isinstance(tx, dict) and isinstance(risk, dict)
+            and all(isinstance(tx.get(key), str) for key in ("amount", "currency"))
+            and type(risk.get("rule_score")) is int
+            and 0 <= risk["rule_score"] <= 100
+            and type(risk.get("ml_anomaly")) is bool
+            and type(risk.get("ml_decision_score")) in (int, float)
+            and isinstance(risk.get("reasons"), list))
