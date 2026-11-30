@@ -20,6 +20,7 @@ from . import evidence, forge_remote, secure_cases
 from .authentication import VerifiedPrincipal
 from .authorization import AuthorizationDenied
 from .database import make_engine, make_session_factory
+from .request_limits import BoundedRequestBody
 
 
 class CaseInput(BaseModel):
@@ -257,4 +258,5 @@ def create_app(*, hosted=False):
                         headers={"Cache-Control": "no-store",
                                  "Content-Disposition": "attachment; filename=audit.json"})
     app.include_router(forge_remote.router(sessions, tenant))
+    app.add_middleware(BoundedRequestBody, max_bytes=MAX_AUDIT_BYTES)
     return app
