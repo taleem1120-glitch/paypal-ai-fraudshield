@@ -5,6 +5,7 @@ A matching embedded SHA-256 is not an independent signature or attestation.
 import hashlib
 import hmac
 import json
+import math
 import re
 
 from audit_reporting import verify_audit_report
@@ -75,6 +76,27 @@ def _unique_fields(pairs):
     return fields
 
 
+def _bounded_document(document):
+    """Reject excessive nesting, non-finite values and invalid Unicode."""
+    stack = [(document, 0)]
+    nodes = 0
+    while stack:
+        value, depth = stack.pop()
+        nodes += 1
+        if depth > 32 or nodes > 50000:
+            raise ValueError("Audit structural limit exceeded")
+        if isinstance(value, dict):
+            for key, child in value.items():
+                key.encode("utf-8")
+                stack.append((child, depth + 1))
+        elif isinstance(value, list):
+            stack.extend((child, depth + 1) for child in value)
+        elif isinstance(value, str):
+            value.encode("utf-8")
+        elif isinstance(value, float) and not math.isfinite(value):
+            raise ValueError("Non-finite audit number")
+
+
 def verify_uploaded_audit(raw):
     if not isinstance(raw, bytes) or not raw or len(raw) > MAX_AUDIT_BYTES:
         return False, "Invalid or oversized audit file (limit: 1 MiB)."
@@ -85,6 +107,7 @@ def verify_uploaded_audit(raw):
     if not isinstance(document, dict):
         return False, "Audit report must be a JSON object."
     try:
+        _bounded_document(document)
         return _verify_document(document)
     except (ValueError, TypeError, RecursionError, OverflowError):
         return False, "Malformed audit content."
