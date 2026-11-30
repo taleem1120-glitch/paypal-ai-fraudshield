@@ -41,12 +41,12 @@ def validate_runtime_database(engine):
             SELECT EXISTS (
                 SELECT FROM pg_catalog.pg_class c
                 WHERE c.relnamespace = 'public'::regnamespace
-                  AND c.relname IN ('case_evidence', 'transaction_receipts')
+                  AND c.relname IN ('case_evidence', 'transaction_receipts', 'audit_events')
                   AND (pg_catalog.has_any_column_privilege(c.oid, 'UPDATE')
                        OR pg_catalog.has_table_privilege(c.oid, 'DELETE'))
             )
         """))
         if mutable_evidence:
-            raise RuntimeError("Runtime evidence and receipts must be append-only.")
+            raise RuntimeError("Runtime evidence, receipts and audit events must be append-only.")
         # The API expects the final assignment migration as well as the four base migrations.
         connection.execute(text("SELECT assigned_subject FROM investigation_cases LIMIT 0"))
