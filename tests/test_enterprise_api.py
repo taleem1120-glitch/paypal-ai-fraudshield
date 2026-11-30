@@ -216,8 +216,25 @@ class EnterpriseAPITests(unittest.TestCase):
             self.assertEqual(self.api.post("/forge/cases/pilot", headers=report_headers).status_code, 403)
             self.assertEqual(self.api.get(path, headers=report_headers).status_code, 403)
             self.assertEqual(self.api.post(report_url, headers=invocation(app=report_app, principal="viewer")).status_code, 403)
+        # A valid invocation must stop working immediately after membership revocation.
+        from sqlalchemy import select
         engine = make_engine()
         try:
+            with Session(engine) as session, session.begin():
+                membership = session.scalar(select(TenantMembership).where(
+                    TenantMembership.tenant_id == self.tenant,
+                    TenantMembership.subject_id == "alice"))
+                membership.active = False
+            self.assertEqual(self.api.get(path, headers=invocation()).status_code, 403)
+            self.assertEqual(self.api.post(url, headers=invocation()).status_code, 403)
+            self.assertEqual(self.api.post("/forge/cases/pilot", headers=invocation()).status_code, 403)
+            with patch.dict(os.environ, {"FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID": "confluence-install"}):
+                self.assertEqual(self.api.post(report_url, headers=invocation(app=report_app)).status_code, 403)
+            with Session(engine) as session, session.begin():
+                membership = session.scalar(select(TenantMembership).where(
+                    TenantMembership.tenant_id == self.tenant,
+                    TenantMembership.subject_id == "alice"))
+                membership.active = True
             with Session(engine) as session, session.begin():
                 row = session.get(CaseEvidence,(self.tenant,case,receipt["sha256"]))
                 row.payload = b"synthetic corruption"
