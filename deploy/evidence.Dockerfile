@@ -6,6 +6,7 @@ COPY enterprise-requirements.lock .
 RUN python -m pip install --no-cache-dir --disable-pip-version-check --upgrade pip 'setuptools>=78.1.1' 'wheel>=0.46.2' 'jaraco.context>=6.1.0' \
     && python -m pip install --no-cache-dir --disable-pip-version-check --only-binary=:all: -c enterprise-requirements.lock \
         auth0-api-python fastapi uvicorn sqlalchemy 'psycopg[binary]' 'PyJWT[crypto]' \
+    && python -m pip uninstall -y setuptools wheel jaraco.context backports.tarfile \
     && python -m pip check \
     && rm -rf /usr/local/lib/python3.11/ensurepip
 COPY enterprise_core ./enterprise_core
