@@ -1,0 +1,46 @@
+name: FraudShield Research Benchmark
+on:
+  push:
+    branches: [research/fraudshield-benchmark-lab]
+    paths:
+      - '.github/workflows/research-benchmark.yml'
+      - 'enterprise_core/benchmark_lab.py'
+      - 'tests/test_benchmark_lab.py'
+permissions:
+  contents: read
+concurrency:
+  group: fraudshield-research-benchmark
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install existing benchmark dependencies
+        run: |
+          grep -E '^(numpy|pandas|scikit-learn|scipy|joblib|threadpoolctl|python-dateutil|pytz|tzdata)==' enterprise-requirements.lock > "$RUNNER_TEMP/benchmark-requirements.txt"
+          python -m pip install -r "$RUNNER_TEMP/benchmark-requirements.txt"
+      - name: Validate benchmark harness
+        run: python -m unittest discover -s tests -p test_benchmark_lab.py -v
+      - name: Retrieve public ULB research dataset from TensorFlow
+        run: |
+          curl --fail --location --proto '=https' --max-time 120 --max-filesize 209715200 --output "$RUNNER_TEMP/creditcard.csv" https://storage.googleapis.com/download.tensorflow.org/data/creditcard.csv
+          python -c 'import pandas as pd,sys; d=pd.read_csv(sys.argv[1]); assert len(d)==284807 and d.Class.sum()==492' "$RUNNER_TEMP/creditcard.csv"
+      - name: Run chronological holdout benchmark
+        run: |
+          python -m enterprise_core.benchmark_lab "$RUNNER_TEMP/creditcard.csv" --provenance authorized_research > benchmark-result.json
+          cat benchmark-result.json
+      - name: Preserve aggregate metrics only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fraudshield-ulb-research-metrics
+          path: benchmark-result.json
+          retention-days: 14
