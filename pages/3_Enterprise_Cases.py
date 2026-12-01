@@ -28,11 +28,14 @@ try:
             if st.form_submit_button("Create case"):
                 with sessions.begin() as session:
                     secure_cases.create_case(session, **scope, title=title)
+    case_page = int(st.number_input("Case page", min_value=1, max_value=201, value=1,
+                                    step=1, key=f"case-page-{tenant}-{principal.subject_id}"))
     with sessions.begin() as session:
-        rows = secure_cases.list_cases(session, **scope)
+        rows = secure_cases.list_cases(session, **scope, limit=50, offset=(case_page-1)*50)
         labels = {row.id: row.title for row in rows}
+    st.caption(f"Case page {case_page} · {len(labels)} results · newest cases first")
     if not labels:
-        st.info("No cases in this organization.")
+        st.info("No cases on this page. Select an earlier page or create a case.")
         st.stop()
     case_id = st.selectbox("Case", list(labels), format_func=lambda key: f"{labels[key]} · {key}")
     can_handle = access.tenant.role in {"investigator", "tenant_admin"}
@@ -71,19 +74,31 @@ try:
         if st.button("Preserve original", disabled=upload is None):
             with sessions.begin() as session:
                 receipt = evidence.preserve(session, principal, tenant, case_id, upload.getvalue())
-            st.session_state[f"receipt-{case_id}"] = receipt["sha256"]
+            st.session_state[f"latest-preserved-{tenant}-{principal.subject_id}-{case_id}"] = receipt["sha256"]
             st.success("Original preserved. Use this receipt in Jira or Confluence.")
             st.code(json.dumps(receipt), language="json")
+    st.subheader("Custody timeline")
+    event_page = int(st.number_input("Timeline page", min_value=1, max_value=51, value=1,
+                                     step=1, key=f"timeline-page-{tenant}-{principal.subject_id}-{case_id}"))
     with sessions.begin() as session:
-        events = secure_cases.list_case_events(session, **scope, case_id=case_id, limit=200)
+        events = secure_cases.list_case_events(session, **scope, case_id=case_id,
+                                               limit=200, offset=(event_page-1)*200)
         st.dataframe([{"Time": e.occurred_at, "Event": e.event_type, "Actor": e.actor_id}
                       for e in events], hide_index=True)
+    st.caption(f"Timeline page {event_page} · {len(events)} events · oldest events first")
+    if not events:
+        st.info("No events on this page. Select an earlier page.")
     if can_handle:
         recent = [json.loads(event.details_json)["sha256"] for event in events
                   if event.event_type == "evidence.preserved"]
-        selected = st.selectbox("Preserved evidence", [*recent, None], key=f"receipt-{case_id}",
+        latest = st.session_state.get(f"latest-preserved-{tenant}-{principal.subject_id}-{case_id}")
+        options = list(dict.fromkeys(([latest] if latest else []) + recent))
+        selected = st.selectbox("Preserved evidence on this page", [*options, None],
+                                key=f"receipt-{tenant}-{principal.subject_id}-{case_id}-{event_page}",
                                 format_func=lambda item: item or "Enter another digest")
-        digest = selected or st.text_input("Evidence SHA-256", max_chars=64, key=f"digest-{case_id}")
+        st.caption("You may enter a known digest from any timeline page. Exports are checked against the current case and membership.")
+        digest = selected or st.text_input("Evidence SHA-256", max_chars=64,
+                                          key=f"digest-{tenant}-{principal.subject_id}-{case_id}")
         if selected:
             st.code(json.dumps({"schema": "fraudshield-receipt-v1", "case_id": case_id,
                                 "sha256": selected}), language="json")

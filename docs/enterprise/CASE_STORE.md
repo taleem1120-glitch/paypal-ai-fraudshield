@@ -43,3 +43,5 @@ This is not a production deployment recipe. Production should use PostgreSQL wit
 
 
 The authenticated HTTP case list and audit timeline support bounded `limit` and `offset` query parameters. Defaults retain existing response shapes and ordering (50 cases, 200 events). Maximum limits are 100 cases and 200 events, with offsets from 0 to 10000. Pages are tenant-scoped; this is offset pagination, not a consistent snapshot during concurrent writes. It does not change the existing Streamlit interface.
+
+The Streamlit workbench now exposes case and custody timeline pages using the same bounded service queries. Empty pages can be navigated back from without changing access controls. Evidence selection includes the current page and the latest receipt preserved in the current scoped browser session; a known digest from another page may be entered manually and is verified against the selected case. Offset pagination is not a snapshot during concurrent writes.
