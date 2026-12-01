@@ -25,3 +25,24 @@ export async function issueReceipt(request, id, input) {
   if (!response.ok) throw Error("Cannot read receipt.");
   return parseReceipt(JSON.stringify((await response.json()).value));
 }
+
+export function sameReceipt(a, b) {
+  if (a === null || b === null) return a === b;
+  return a.case_id === b.case_id && a.sha256 === b.sha256 && a.schema === b.schema;
+}
+
+// Detect visible concurrent changes before writing and verify the saved reference.
+// Jira issue properties do not provide an atomic compare-and-set here.
+export async function saveReviewedReceipt(request, id, receipt, expected, verify) {
+  const candidate = parseReceipt(JSON.stringify(receipt));
+  if (!sameReceipt(await issueReceipt(request, id), expected))
+    throw Error("The issue reference changed. Refresh the receipt and review before linking.");
+  const time = await verify(candidate);
+  if (!sameReceipt(await issueReceipt(request, id), expected))
+    throw Error("The issue reference changed during verification. Refresh and review before linking.");
+  await issueReceipt(request, id, JSON.stringify(candidate));
+  const saved = await issueReceipt(request, id);
+  if (!sameReceipt(saved, candidate))
+    throw Error("The saved reference changed. Refresh the receipt before continuing.");
+  return {saved, time};
+}

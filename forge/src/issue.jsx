@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from "react";
 import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useProductContext} from "@forge/react";
 import {invokeRemote, requestJira} from "@forge/bridge";
-import {issueReceipt, parseReceipt} from "./receipt.mjs";
+import {issueReceipt, parseReceipt, sameReceipt, saveReviewedReceipt} from "./receipt.mjs";
 import {lookupReceipts, verifyStored} from "./verification.mjs";
 
 function Panel({id}) {
@@ -11,9 +11,10 @@ function Panel({id}) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [readable, setReadable] = useState(false);
   useEffect(() => {
     let active = true;
-    issueReceipt(requestJira, id).then(value => active && setLinked(value))
+    issueReceipt(requestJira, id).then(value => { if (active) { setLinked(value); setReadable(true); } })
       .catch(() => {if (active) {setFailed(true); setMessage("Cannot read this issue’s receipt.");}})
       .finally(() => active && setBusy(false));
     return () => {active = false;};
@@ -35,31 +36,38 @@ function Panel({id}) {
     if (!found.length) setMessage("No accessible evidence found.");
   }
   async function link(receipt) {
-    const time = await verifyStored(invokeRemote, receipt);
-    await issueReceipt(requestJira, id, JSON.stringify(receipt));
-    const saved = await issueReceipt(requestJira, id);
+    setReadable(false);
+    const {saved, time} = await saveReviewedReceipt(requestJira, id, receipt, linked,
+      candidate => verifyStored(invokeRemote, candidate));
     setLinked(saved);
-    if (!saved || saved.case_id !== receipt.case_id || saved.sha256 !== receipt.sha256)
-      throw Error("The issue reference changed during saving. Review the current link.");
+    setReadable(true);
     setChoices([]);
     setMessage("Linked. Original bytes verified at " + time);
   }
   return <>
     <Heading size="medium">FraudShield evidence</Heading>
-    <Text>{linked ? "Linked case " + linked.case_id + " · SHA-256 " + linked.sha256 : "No linked receipt displayed."}</Text>
-    {linked && <>
+    <Text>{!readable ? "Current issue reference is unconfirmed. Refresh before linking or verification." :
+      linked ? "Linked case " + linked.case_id + " · SHA-256 " + linked.sha256 : "No linked receipt displayed."}</Text>
+    <Button isDisabled={busy} onClick={() => run(async () => {
+      setReadable(false);
+      setChoices([]);
+      setLinked(await issueReceipt(requestJira, id));
+      setReadable(true);
+      setMessage("Current issue reference refreshed.");
+    })}>Refresh issue receipt</Button>
+    {readable && linked && <>
       <Label labelFor="saved-receipt">Receipt for the Confluence report</Label>
       <TextArea id="saved-receipt" isReadOnly value={JSON.stringify(linked)} />
     </>}
-    {linked && <Button isDisabled={busy} onClick={() => run(async () => {
+    {readable && linked && <Button isDisabled={busy} onClick={() => run(async () => {
       const current = await issueReceipt(requestJira, id);
       setLinked(current);
-      if (!current || current.case_id !== linked.case_id || current.sha256 !== linked.sha256)
+      if (!sameReceipt(current, linked))
         throw Error("The issue reference changed. Review the updated link.");
       const time = await verifyStored(invokeRemote, current);
       setMessage("Original bytes matched this issue receipt at " + time);
     })}>Verify linked evidence</Button>}
-    {!linked && <Button isDisabled={busy} onClick={() => run(async () => {
+    {readable && !linked && <Button isDisabled={busy} onClick={() => run(async () => {
       setChoices([]);
       const result = await invokeRemote({path: "/forge/cases/pilot", method: "POST"});
       if (result.status !== 200) throw Error("Sample unavailable. Use a configured pilot tenant and investigator account.");
@@ -74,7 +82,7 @@ function Panel({id}) {
     <Button isDisabled={busy || !input.trim()} onClick={() => run(lookup)}>Find evidence</Button>
     {choices.map(item => <React.Fragment key={item.sha256}>
       <Text>{item.sha256}</Text>
-      <Button isDisabled={busy} onClick={() => run(() => link(item))}>Verify and link</Button>
+      <Button isDisabled={busy || !readable} onClick={() => run(() => link(item))}>Verify and link</Button>
     </React.Fragment>)}
     {busy ? <Text>Working… Please keep this panel open.</Text> : message && <SectionMessage appearance={failed ? "warning" : "information"}><Text>{message}</Text></SectionMessage>}
     <Text>Verification confirms stored bytes match the digest, not the authenticity of the source or a fraud verdict.</Text>
