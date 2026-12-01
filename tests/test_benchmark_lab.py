@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 import pandas as pd
-from enterprise_core.benchmark_lab import benchmark, FEATURES
+from enterprise_core.benchmark_lab import benchmark, FEATURES, high_confidence_threshold, selective_report
 
 class BenchmarkLabTests(unittest.TestCase):
     def fixture(self):
@@ -26,3 +26,28 @@ class BenchmarkLabTests(unittest.TestCase):
             benchmark(self.fixture(),provenance="unknown")
         with self.assertRaises(ValueError):
             benchmark(b"Time,Class\n1,0",provenance="synthetic")
+
+    def test_zero_false_alert_validation_with_ties(self):
+        labels=[0,0,1,1]
+        scores=[.1,.8,.8,.95]
+        threshold=high_confidence_threshold(labels,scores)
+        self.assertGreater(threshold,.8)
+        self.assertLessEqual(threshold,.95)
+        self.assertIsNone(high_confidence_threshold([0,1],[.9,.8]))
+
+    def test_selective_report_counts_misses_and_shift(self):
+        r=selective_report([0,0,1,1],[.1,.8,.8,.95],
+                           [0,0,1,1,1],[.99,.2,.95,.7,.1],.5)
+        self.assertEqual(r["alert_metrics"]["fp"],1)
+        self.assertEqual(r["alert_metrics"]["tp"],1)
+        self.assertEqual(r["review_only_fraud"],1)
+        self.assertEqual(r["low_risk_fraud"],1)
+        self.assertEqual(r["triage_metrics"]["fn"],1)
+        self.assertIsNone(r["zero_fp_one_sided_95_upper"])
+
+    def test_zero_alerts_not_success(self):
+        r=selective_report([0,1],[.9,.8],[0,1],[.1,.8],.5)
+        self.assertTrue(r["zero_alerts_is_not_success"])
+        self.assertEqual(r["alert_metrics"]["recall_all_fraud"],0)
+        self.assertEqual(r["review_only_fraud"],1)
+        self.assertGreater(r["zero_fp_one_sided_95_upper"],0)

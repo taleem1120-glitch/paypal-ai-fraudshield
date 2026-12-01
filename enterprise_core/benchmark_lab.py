@@ -16,6 +16,36 @@ from evaluation import evaluate_labeled_predictions
 FEATURES = ["Amount"] + [f"V{i}" for i in range(1, 29)]
 MAX_BYTES = 200 * 1024 * 1024
 
+def high_confidence_threshold(labels, scores):
+    """Maximize validation recall subject to zero observed false alerts.
+    No positive validation detections means no high-confidence threshold.
+    """
+    labels, scores = np.asarray(labels), np.asarray(scores, dtype=float)
+    if labels.ndim != 1 or scores.shape != labels.shape or not np.isfinite(scores).all() or not np.isin(labels,[0,1]).all() or set(labels) != {0,1}:
+        raise ValueError("Both classes and finite scores required")
+    threshold = float(np.nextafter(scores[labels == 0].max(), np.inf))
+    return threshold if np.isfinite(threshold) and np.any(scores[labels == 1] >= threshold) else None
+
+
+def selective_report(validation_labels, validation_scores, labels, scores, review_threshold):
+    """Separate high-confidence alerts from manual review; count every row."""
+    threshold = high_confidence_threshold(validation_labels, validation_scores)
+    labels, scores = np.asarray(labels), np.asarray(scores)
+    alerts = np.zeros(len(scores), dtype=bool) if threshold is None else scores >= threshold
+    review = (~alerts) & (scores >= review_threshold)
+    metrics = evaluate_labeled_predictions(("UNK", bool(y), bool(a)) for y,a in zip(labels,alerts))["overall"]
+    triage = evaluate_labeled_predictions(("UNK", bool(y), bool(a or r)) for y,a,r in zip(labels,alerts,review))["overall"]
+    n_legitimate = int(np.sum(labels == 0))
+    return {"alert_threshold": threshold, "validation_zero_false_alerts_observed": True,
+            "validation_alerts": 0 if threshold is None else int(np.sum(np.asarray(validation_scores) >= threshold)),
+            "alert_metrics": metrics, "triage_metrics": triage,
+            "review_only": int(review.sum()), "review_only_fraud": int(np.sum(review & (labels == 1))),
+            "review_only_legitimate": int(np.sum(review & (labels == 0))),
+            "low_risk_fraud": int(np.sum((~alerts) & (~review) & (labels == 1))),
+            "zero_fp_one_sided_95_upper": float(-np.expm1(np.log(.05)/n_legitimate)) if metrics["fp"] == 0 and n_legitimate else None,
+            "zero_alerts_is_not_success": not bool(alerts.any())}
+
+
 def benchmark(raw, *, provenance, review_fraction=0.01):
     if provenance not in ("synthetic", "authorized_research"):
         raise ValueError("Explicit provenance required")
@@ -59,12 +89,13 @@ def benchmark(raw, *, provenance, review_fraction=0.01):
         return {"threshold":threshold,"average_precision":float(average_precision_score(test.Class,score)),
                 "roc_auc":float(roc_auc_score(test.Class,score)),
                 "brier":float(brier_score_loss(test.Class,score)) if probability else None,
-                "review_fraction_observed":float(flags.mean()),"metrics":m}
+                "review_fraction_observed":float(flags.mean()),"metrics":m,
+                "selective":selective_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,threshold)}
     results = {"amount_only":measure(val.Amount.to_numpy(),test.Amount.to_numpy(),False)}
     for name, model in models.items():
         model.fit(xtr,ytr)
         results[name] = measure(model.predict_proba(val[FEATURES])[:,1],model.predict_proba(test[FEATURES])[:,1],True)
-    return {"schema":"fraudshield-research-benchmark-v1","dataset_sha256":hashlib.sha256(raw).hexdigest(),
+    return {"schema":"fraudshield-research-benchmark-v2","evaluation_status":"exploratory_reused_holdout","dataset_sha256":hashlib.sha256(raw).hexdigest(),
             "provenance":provenance,"provenance_verified":False,"production_compatible":False,
             "split_counts":{k:{"rows":len(v),"fraud":int(v.Class.sum())} for k,v in
                             (("train",train),("validation",val),("test",test))},
