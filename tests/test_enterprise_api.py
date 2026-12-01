@@ -61,6 +61,22 @@ class EnterpriseAPITests(unittest.TestCase):
         self.enterContext(patch("enterprise_core.api.ApiClient", side_effect=offline_client))
         self.api = self.enterContext(TestClient(create_app()))
 
+    def corrupt_fixture(self, engine, case_id, digest, payload):
+        # Fault injection into this test's disposable SQLite database only.
+        # Production ORM immutability and PostgreSQL grants remain unchanged.
+        from sqlalchemy import update
+        from enterprise_core.models import CaseEvidence
+        self.assertEqual(engine.dialect.name, "sqlite")
+        with engine.begin() as connection:
+            result = connection.execute(
+                update(CaseEvidence.__table__).where(
+                    CaseEvidence.tenant_id == self.tenant,
+                    CaseEvidence.case_id == case_id,
+                    CaseEvidence.digest == digest,
+                ).values(payload=payload)
+            )
+            self.assertEqual(result.rowcount, 1)
+
     def headers(self, **overrides):
         now = int(time.time())
         claims = dict(iss=self.issuer, aud="case-api", sub="alice", org_id="org_test",
@@ -242,9 +258,7 @@ class EnterpriseAPITests(unittest.TestCase):
                     TenantMembership.tenant_id == self.tenant,
                     TenantMembership.subject_id == "alice"))
                 membership.active = True
-            with Session(engine) as session, session.begin():
-                row = session.get(CaseEvidence,(self.tenant,case,receipt["sha256"]))
-                row.payload = b"synthetic corruption"
+            self.corrupt_fixture(engine, case, receipt["sha256"], b"synthetic corruption")
             self.assertEqual(self.api.post(url,headers=invocation()).status_code,409)
         finally:
             engine.dispose()
@@ -287,9 +301,7 @@ class EnterpriseAPITests(unittest.TestCase):
         self.assertEqual(self.api.get(path+"/"+digest, headers=headers).content,raw)
         engine = make_engine()
         try:
-            with Session(engine) as session, session.begin():
-                row = session.get(CaseEvidence,(self.tenant,case,digest))
-                row.payload = b"synthetic corruption"
+            self.corrupt_fixture(engine, case, digest, b"synthetic corruption")
             result = self.api.get(path+"/"+digest, headers=headers)
             self.assertEqual(result.status_code,409)
             self.assertNotIn(b"synthetic corruption",result.content)
@@ -465,8 +477,7 @@ class EnterpriseAPITests(unittest.TestCase):
         digest = first.json()["receipt"]["sha256"]
         engine = make_engine()
         try:
-            with Session(engine) as session, session.begin():
-                session.get(CaseEvidence,(self.tenant,case,digest)).payload = b"corrupt"
+            self.corrupt_fixture(engine, case, digest, b"corrupt")
             self.assertEqual(self.api.put(path,headers=headers,json=body).status_code,409)
             with Session(engine) as session:
                 self.assertEqual(session.get(CaseEvidence,(self.tenant,case,digest)).payload,b"corrupt")
