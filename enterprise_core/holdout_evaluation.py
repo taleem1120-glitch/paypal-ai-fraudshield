@@ -7,6 +7,7 @@ from pathlib import Path
 from uuid import UUID
 
 from .api import TransactionInput, assess
+from evaluation import evaluate_labeled_predictions
 
 MAX_BYTES = 10 * 1024 * 1024
 FIELDS = {"id", "observed_at", "label", "transaction"}
@@ -25,7 +26,9 @@ def _ratio(n, d):
     return n / d if d else None
 
 
-def _metrics(rows):
+def _metrics(currency, rows):
+    # Use the shared labeled-evaluation implementation to avoid divergent metrics.
+    standard = evaluate_labeled_predictions((currency, label, flag) for label, flag in rows)["overall"]
     tp = fp = tn = fn = abstain_fraud = abstain_legitimate = 0
     for label, flag in rows:
         if flag is None:
@@ -51,7 +54,13 @@ def _metrics(rows):
             "recall_all": _ratio(tp, tp + fn + abstain_fraud),
             "false_positive_rate_scored": _ratio(fp, fp + tn),
             "review_rate": _ratio(tp + fp, total),
-            "review_rate_including_abstentions": _ratio(tp + fp + abstain_fraud + abstain_legitimate, total)}
+            "review_rate_including_abstentions": _ratio(tp + fp + abstain_fraud + abstain_legitimate, total),
+            "f1_scored": standard["f1_decided"],
+            "f1_all_fraud": _ratio(2 * tp, 2 * tp + fp + fn + abstain_fraud),
+            "fraud_coverage": standard["fraud_coverage"],
+            "legitimate_coverage": standard["legitimate_coverage"],
+            "false_positive_rate_all_legitimate": standard["false_positive_rate_all_legitimate"],
+            "wilson_95": standard["wilson_95"]}
 
 
 def evaluate(raw, cutoff, *, provenance):
@@ -83,8 +92,8 @@ def evaluate(raw, cutoff, *, provenance):
     if not seen:
         raise ValueError("Empty dataset")
     def summarize(rows):
-        return {"policy": _metrics([(label, flag) for label, flag, _ in rows]),
-                "amount_only": _metrics([(label, baseline) for label, _, baseline in rows])}
+        return {"policy": _metrics("ALL", [(label, flag) for label, flag, _ in rows]),
+                "amount_only": _metrics("ALL", [(label, baseline) for label, _, baseline in rows])}
     return {"schema": "fraudshield-holdout-v1", "policy": "manual-usd-v1",
             "dataset_sha256": hashlib.sha256(raw).hexdigest(), "cutoff_utc": boundary.isoformat(),
             "provenance": provenance, "provenance_verified": False,

@@ -29,9 +29,20 @@ class HoldoutEvaluationTests(unittest.TestCase):
         self.assertAlmostEqual(m["recall_all"],1/3)
         self.assertAlmostEqual(m["coverage"],2/3)
         self.assertEqual(m["precision"],0.5)
+        self.assertEqual(m["f1_scored"], 0.5)
+        self.assertAlmostEqual(m["f1_all_fraud"], 0.4)
+        self.assertAlmostEqual(m["fraud_coverage"], 2/3)
+        self.assertAlmostEqual(m["legitimate_coverage"], 2/3)
+        self.assertAlmostEqual(m["false_positive_rate_all_legitimate"], 1/3)
+        low, high = m["wilson_95"]["recall_all_fraud"]
+        self.assertLess(low, m["recall_all"])
+        self.assertGreater(high, m["recall_all"])
         self.assertAlmostEqual(m["review_rate_including_abstentions"],2/3)
         self.assertEqual(report["overall"]["amount_only"]["scored"],4)
         self.assertIsNone(report["by_currency"]["IQD"]["policy"]["precision"])
+        self.assertIsNone(report["by_currency"]["IQD"]["policy"]["f1_scored"])
+        self.assertIsNone(report["by_currency"]["IQD"]["policy"]["wilson_95"]["precision"])
+        self.assertEqual(report["by_currency"]["IQD"]["policy"]["f1_all_fraud"], 0.0)
         self.assertFalse(report["provenance_verified"])
 
     def test_reject_duplicates_and_pre_cutoff_rows(self):
