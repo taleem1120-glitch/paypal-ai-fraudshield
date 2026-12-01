@@ -84,6 +84,13 @@ class EnterpriseAPITests(unittest.TestCase):
         token = jwt.encode(claims | overrides, self.key, algorithm="RS256", headers={"kid":"test"})
         return {"Authorization": "Bearer " + token}
 
+    def test_public_health_is_minimal_and_protected_routes_stay_private(self):
+        response = self.api.get("/healthz")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json(), {"status": "ok"})
+        self.assertEqual(response.headers["cache-control"], "no-store")
+        self.assertEqual(self.api.get("/cases").status_code, 401)
+
     def test_hosted_factory_refuses_sqlite(self):
         from enterprise_core.api import create_hosted_app
         with self.assertRaisesRegex(RuntimeError, "requires PostgreSQL"):

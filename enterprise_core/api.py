@@ -149,6 +149,12 @@ def create_app(*, hosted=False):
     async def forbidden(request, exc):
         return JSONResponse({"detail": "Access denied."}, status_code=403)
 
+    @app.get("/healthz", include_in_schema=False)
+    def health():
+        # Liveness only: startup already validates runtime database privileges.
+        # Do not expose tenant identifiers, credentials or internal diagnostics.
+        return {"status": "ok"}
+
     @app.post("/cases", status_code=201)
     def open_case(body: CaseInput, principal=Depends(identity)):
         with sessions.begin() as session:
