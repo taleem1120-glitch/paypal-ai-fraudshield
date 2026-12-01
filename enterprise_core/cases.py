@@ -70,16 +70,18 @@ def get_case(session: Session, *, tenant_id, case_id):
     ))
 
 
-def list_cases(session: Session, *, tenant_id, limit=50):
+def list_cases(session: Session, *, tenant_id, limit=50, offset=0):
     tenant_id = _uuid(tenant_id, "tenant_id")
     _set_tenant_context(session, tenant_id)
     if type(limit) is not int or not 1 <= limit <= 100:
         raise ValueError("limit must be an integer between 1 and 100.")
+    if type(offset) is not int or not 0 <= offset <= 10000:
+        raise ValueError("offset must be an integer between 0 and 10000.")
     return list(session.scalars(
         select(InvestigationCase)
         .where(InvestigationCase.tenant_id == tenant_id)
         .order_by(InvestigationCase.created_at.desc(), InvestigationCase.id)
-        .limit(limit)
+        .offset(offset).limit(limit)
     ))
 
 
@@ -107,13 +109,15 @@ def transition_case(session: Session, *, tenant_id, actor_id, case_id, new_statu
 
 
 
-def list_case_events(session: Session, *, tenant_id, case_id, limit=100):
+def list_case_events(session: Session, *, tenant_id, case_id, limit=100, offset=0):
     """Return a bounded, tenant-scoped audit timeline for one case."""
     tenant_id = _uuid(tenant_id, "tenant_id")
     _set_tenant_context(session, tenant_id)
     case_id = _uuid(case_id, "case_id")
     if type(limit) is not int or not 1 <= limit <= 200:
         raise ValueError("limit must be an integer between 1 and 200.")
+    if type(offset) is not int or not 0 <= offset <= 10000:
+        raise ValueError("offset must be an integer between 0 and 10000.")
     if get_case(session, tenant_id=tenant_id, case_id=case_id) is None:
         return []
     return list(session.scalars(
@@ -124,5 +128,5 @@ def list_case_events(session: Session, *, tenant_id, case_id, limit=100):
             AuditEvent.object_id == case_id,
         )
         .order_by(AuditEvent.occurred_at.asc(), AuditEvent.id.asc())
-        .limit(limit)
+        .offset(offset).limit(limit)
     ))

@@ -39,9 +39,9 @@ def get_case(session: Session, *, principal, tenant_id, case_id):
     return cases.get_case(session, tenant_id=context.tenant_id, case_id=case_id)
 
 
-def list_cases(session: Session, *, principal, tenant_id, limit=50):
+def list_cases(session: Session, *, principal, tenant_id, limit=50, offset=0):
     context = require_context(session, principal, tenant_id, "cases.read")
-    return cases.list_cases(session, tenant_id=context.tenant_id, limit=limit)
+    return cases.list_cases(session, tenant_id=context.tenant_id, limit=limit, offset=offset)
 
 
 def transition_case(session: Session, *, principal, tenant_id, case_id, new_status):
@@ -52,10 +52,10 @@ def transition_case(session: Session, *, principal, tenant_id, case_id, new_stat
     )
 
 
-def list_case_events(session: Session, *, principal, tenant_id, case_id, limit=100):
+def list_case_events(session: Session, *, principal, tenant_id, case_id, limit=100, offset=0):
     context = require_context(session, principal, tenant_id, "cases.read")
     return cases.list_case_events(
-        session, tenant_id=context.tenant_id, case_id=case_id, limit=limit,
+        session, tenant_id=context.tenant_id, case_id=case_id, limit=limit, offset=offset,
     )
 
 

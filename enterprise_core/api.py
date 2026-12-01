@@ -7,7 +7,7 @@ from uuid import UUID
 
 from auth0_api_python import ApiClient, ApiClientOptions
 from auth0_api_python.errors import AuthServerUnavailableError, BaseAuthError
-from fastapi import Depends, FastAPI, HTTPException, Path, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.exceptions import RequestValidationError
 from sqlalchemy.orm.exc import StaleDataError
@@ -163,17 +163,20 @@ def create_app(*, hosted=False):
             return {"case_id": row.id}
 
     @app.get("/cases")
-    def list_cases(principal=Depends(identity)):
+    def list_cases(limit: int = Query(50, ge=1, le=100),
+                   offset: int = Query(0, ge=0, le=10000), principal=Depends(identity)):
         with sessions.begin() as session:
             return [{"case_id": row.id, "title": row.title, "status": row.status,
                      "assignee": row.assigned_subject}
-                    for row in secure_cases.list_cases(session, principal=principal, tenant_id=tenant)]
+                    for row in secure_cases.list_cases(session, principal=principal, tenant_id=tenant,
+                                                       limit=limit, offset=offset)]
 
     @app.get("/cases/{case_id}/timeline")
-    def timeline(case_id: UUID, principal=Depends(identity)):
+    def timeline(case_id: UUID, limit: int = Query(200, ge=1, le=200),
+                 offset: int = Query(0, ge=0, le=10000), principal=Depends(identity)):
         with sessions.begin() as session:
             events = secure_cases.list_case_events(session, principal=principal, tenant_id=tenant,
-                                                   case_id=str(case_id), limit=200)
+                                                   case_id=str(case_id), limit=limit, offset=offset)
             return [{"event": e.event_type, "actor": e.actor_id, "time": e.occurred_at,
                      "details": json.loads(e.details_json)} for e in events]
 

@@ -91,6 +91,27 @@ class EnterpriseAPITests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
         self.assertEqual(self.api.get("/cases").status_code, 401)
 
+    def test_bounded_case_and_timeline_pages(self):
+        headers = self.headers()
+        ids = [self.api.post("/cases", headers=headers, json={"title": f"Case {n}"}).json()["case_id"]
+               for n in range(3)]
+        full = self.api.get("/cases", headers=headers).json()
+        first = self.api.get("/cases?limit=2", headers=headers).json()
+        second = self.api.get("/cases?limit=2&offset=2", headers=headers).json()
+        self.assertEqual(first + second, full)
+        self.assertEqual({row["case_id"] for row in full}, set(ids))
+        path = f"/cases/{ids[0]}"
+        self.assertEqual(self.api.post(path+"/notes", headers=headers, json={"note":"Synthetic review"}).status_code, 201)
+        timeline = path+"/timeline"
+        self.assertEqual(self.api.get(timeline+"?limit=1", headers=headers).json() +
+                         self.api.get(timeline+"?limit=1&offset=1", headers=headers).json(),
+                         self.api.get(timeline, headers=headers).json())
+        for url in ("/cases?limit=101", "/cases?offset=-1", timeline+"?limit=201",
+                    timeline+"?offset=10001"):
+            self.assertEqual(self.api.get(url, headers=headers).status_code, 422)
+        self.assertEqual(self.api.get("/cases?offset=1").status_code, 401)
+        self.assertEqual(self.api.get("/cases?offset=1", headers=self.headers(sub="unknown")).status_code, 403)
+
     def test_hosted_factory_refuses_sqlite(self):
         from enterprise_core.api import create_hosted_app
         with self.assertRaisesRegex(RuntimeError, "requires PostgreSQL"):

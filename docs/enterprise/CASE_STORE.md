@@ -40,3 +40,6 @@ export FRAUDSHIELD_DATABASE_URL=sqlite+pysqlite:///./fraudshield-enterprise-dev.
 ```
 
 This is not a production deployment recipe. Production should use PostgreSQL with the supplied migration and a dedicated least-privilege role.
+
+
+The authenticated HTTP case list and audit timeline support bounded `limit` and `offset` query parameters. Defaults retain existing response shapes and ordering (50 cases, 200 events). Maximum limits are 100 cases and 200 events, with offsets from 0 to 10000. Pages are tenant-scoped; this is offset pagination, not a consistent snapshot during concurrent writes. It does not change the existing Streamlit interface.
