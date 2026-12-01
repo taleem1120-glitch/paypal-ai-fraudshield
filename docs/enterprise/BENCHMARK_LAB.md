@@ -1,0 +1,6 @@
+# FraudShield Benchmark Lab
+Offline experimental benchmark for authorized ULB-format CSV (Time, Amount, V1–V28, Class). No dataset is bundled. Obtain data under its applicable terms; do not upload personal or restricted records. Run:
+
+`python -m enterprise_core.benchmark_lab creditcard.csv --provenance authorized_research`
+
+Chronological 60/20/20 split keeps equal timestamps together. Exact feature duplicates from earlier partitions are removed from later ones. Logistic regression and histogram gradient boosting use fixed settings; thresholds use validation scores only, targeting a 1% review fraction (ties can increase realized workload). Test reports include average precision (not trapezoidal PR-AUC), ROC-AUC, Brier score for probability outputs, confusion counts, Wilson intervals, and prevalence. Do not tune against the test partition. Entity identifiers are unavailable, so entity-level leakage cannot be ruled out; PCA provenance and temporal label availability cannot be established by this code. ULB features do not match the enterprise API and no model is deployed or serialized. Results are research-only, not claims of production accuracy or commercial dataset rights. Synthetic fixtures only test the harness.
