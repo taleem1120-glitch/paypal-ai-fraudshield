@@ -46,6 +46,44 @@ def selective_report(validation_labels, validation_scores, labels, scores, revie
             "zero_alerts_is_not_success": not bool(alerts.any())}
 
 
+def budget_threshold(labels, scores, *, max_false_positive_rate=0.001, max_review_fraction=0.01):
+    """Choose maximum validation recall within explicit alert and false-positive budgets.
+    Score ties are indivisible. No feasible true alert means abstain from automatic alerts.
+    """
+    y=np.asarray(labels)
+    s=np.asarray(scores,dtype=float)
+    if y.ndim!=1 or s.shape!=y.shape or not np.isfinite(s).all() or not np.isin(y,[0,1]).all() or set(y)!={0,1}:
+        raise ValueError("Both classes and finite scores required")
+    if not 0<=max_false_positive_rate<1 or not 0<max_review_fraction<=1:
+        raise ValueError("Invalid budgets")
+    order=np.argsort(-s,kind="stable")
+    ys,ss=y[order],s[order]
+    ends=np.flatnonzero(np.r_[ss[1:]!=ss[:-1],True])
+    tp=np.cumsum(ys==1)[ends]
+    fp=np.cumsum(ys==0)[ends]
+    feasible=(fp<=max_false_positive_rate*np.sum(y==0)) & (ends+1<=max_review_fraction*len(y)) & (tp>0)
+    candidates=np.flatnonzero(feasible)
+    if not len(candidates):
+        return None
+    # For identical recall, prefer fewer alerts (higher threshold).
+    best=candidates[np.argmax(tp[candidates])]
+    return float(ss[ends[best]])
+
+def budget_report(vlabels, vscores, labels, scores, review_threshold):
+    y=np.asarray(labels); s=np.asarray(scores)
+    threshold=budget_threshold(vlabels,vscores)
+    alerts=np.zeros(len(s),dtype=bool) if threshold is None else s>=threshold
+    review=(~alerts)&(s>=review_threshold)
+    metrics=evaluate_labeled_predictions(("UNK",bool(a),bool(b)) for a,b in zip(y,alerts))["overall"]
+    vy=np.asarray(vlabels); vs=np.asarray(vscores)
+    va=np.zeros(len(vs),dtype=bool) if threshold is None else vs>=threshold
+    return {"threshold":threshold,"max_validation_fpr":0.001,"max_validation_alert_fraction":0.01,
+            "validation_fp":int(np.sum(va&(vy==0))),"validation_alerts":int(va.sum()),
+            "validation_tp":int(np.sum(va&(vy==1))),"alert_metrics":metrics,
+            "review_only":int(review.sum()),"review_only_fraud":int(np.sum(review&(y==1))),
+            "missed_fraud_after_review":int(np.sum((~alerts)&(~review)&(y==1))),
+            "no_alerts":not bool(alerts.any()),"research_only":True}
+
 def benchmark(raw, *, provenance, review_fraction=0.01):
     if provenance not in ("synthetic", "authorized_research"):
         raise ValueError("Explicit provenance required")
@@ -90,7 +128,8 @@ def benchmark(raw, *, provenance, review_fraction=0.01):
                 "roc_auc":float(roc_auc_score(test.Class,score)),
                 "brier":float(brier_score_loss(test.Class,score)) if probability else None,
                 "review_fraction_observed":float(flags.mean()),"metrics":m,
-                "selective":selective_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,threshold)}
+                "selective":selective_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,threshold),
+                "budgeted":budget_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,threshold)}
     results = {"amount_only":measure(val.Amount.to_numpy(),test.Amount.to_numpy(),False)}
     for name, model in models.items():
         model.fit(xtr,ytr)

@@ -1,0 +1,3 @@
+# Alert budget research
+
+Candidate threshold maximizes validation true alerts subject to a 0.1% false-positive rate and 1% alert capacity. Ties are indivisible; no feasible positive alert yields no automated alert. Lower-scored candidates above the existing review threshold remain eligible for manual review. All holdout fraud misses are counted. Budgets are experimental assumptions, not buyer-approved operating limits. The repeatedly accessed ULB holdout is exploratory, not independent. The PCA feature schema is incompatible with the production API. No payment blocks or production threshold changes. No claim of measured improvement before CI evidence.

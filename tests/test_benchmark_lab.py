@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 import pandas as pd
-from enterprise_core.benchmark_lab import benchmark, FEATURES, high_confidence_threshold, selective_report
+from enterprise_core.benchmark_lab import benchmark, FEATURES, high_confidence_threshold, selective_report, budget_threshold, budget_report
 
 class BenchmarkLabTests(unittest.TestCase):
     def fixture(self):
@@ -51,3 +51,22 @@ class BenchmarkLabTests(unittest.TestCase):
         self.assertEqual(r["alert_metrics"]["recall_all_fraud"],0)
         self.assertEqual(r["review_only_fraud"],1)
         self.assertGreater(r["zero_fp_one_sided_95_upper"],0)
+
+    def test_budget_respects_ties_and_capacity(self):
+        self.assertIsNone(budget_threshold([0,1,0,1],[.9,.9,.1,.8],max_false_positive_rate=0,max_review_fraction=.5))
+        self.assertEqual(budget_threshold([0,1,0,1],[.1,.9,.2,.8],max_false_positive_rate=0,max_review_fraction=.25),.9)
+        self.assertEqual(budget_threshold([0,1,0,1],[.1,.9,.2,.8],max_false_positive_rate=0,max_review_fraction=.5),.8)
+
+    def test_budget_does_not_hide_holdout_false_alerts(self):
+        y=[0]*2000+[1]*20
+        s=[.1]*2000+[.9]*20
+        r=budget_report(y,s,[0,1,1],[.95,.9,.1],.5)
+        self.assertEqual(r["validation_fp"],0)
+        self.assertEqual(r["alert_metrics"]["fp"],1)
+        self.assertEqual(r["missed_fraud_after_review"],1)
+        self.assertTrue(r["research_only"])
+
+    def test_budget_rejects_invalid_inputs(self):
+        for y,s in [([0,0],[.1,.2]),([0,1],[.1,float("nan")]),([0,1],[.1])]:
+            with self.assertRaises(ValueError):
+                budget_threshold(y,s)
