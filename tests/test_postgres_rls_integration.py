@@ -331,7 +331,10 @@ class PostgreSQLRLSTests(unittest.TestCase):
         # rolls back its tentative evidence and custody event in the same transaction.
         key = str(uuid4())
         alternatives = [export_audit_json(create_audit_report(
-            {}, i, False, 0, "low", "review", [])).encode() for i in (100,101)]
+            {}, i, False, 0, "high", "review", [])).encode() for i in (90,95)]
+        from audit_verification import verify_uploaded_audit
+        self.assertTrue(all(verify_uploaded_audit(raw)[0] for raw in alternatives))
+        self.assertTrue(all(verify_uploaded_audit(raw)[0] for _,raw in items))
         def contend(raw):
             try:
                 return submit((key,raw))[1]["sha256"]
