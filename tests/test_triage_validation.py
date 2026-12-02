@@ -28,3 +28,18 @@ class TriageValidationTests(unittest.TestCase):
         v=[self.row(1,True,1),self.row(2,False,1)]
         for h in [[self.row(1,True,2)],[self.row(3,True,1)]]:
             with self.assertRaises(ValueError):self.run_eval(v,h)
+
+    def test_monitoring_detects_shift_and_budget_breach(self):
+        v=[self.row(1,True,1),self.row(2,False,1,(False,False,False))]
+        h=[self.row(3,False,2),self.row(4,True,2)]
+        r=self.run_eval(v,h,max_fpr=0,max_alert_fraction=.5)["monitoring"]
+        self.assertAlmostEqual(r["score_total_variation"],.5)
+        self.assertTrue(r["current_fpr_budget_exceeded"])
+        self.assertTrue(r["current_alert_capacity_exceeded"])
+        self.assertFalse(r["automatic_policy_change"])
+
+    def test_monitoring_no_usd_is_not_zero_drift(self):
+        v=[self.row(1,True,1),self.row(2,False,1,(False,False,False))]
+        r=self.run_eval(v,[self.row(3,True,2,currency="IQD")],max_fpr=0,max_alert_fraction=.5)["monitoring"]
+        self.assertIsNone(r["score_total_variation"])
+        self.assertIsNone(r["current_fpr_budget_exceeded"])

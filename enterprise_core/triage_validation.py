@@ -6,6 +6,7 @@ import hashlib
 import json
 from pathlib import Path
 from uuid import UUID
+from collections import Counter
 from .api import TransactionInput, assess
 from .holdout_evaluation import MAX_BYTES, FIELDS, _utc, _metrics
 
@@ -39,13 +40,29 @@ def select_threshold(rows, max_fpr, max_alert_fraction):
     negatives=sum(not r[2] for r in usd)
     positives=sum(r[2] for r in usd)
     if not negatives or not positives or not scored:raise ValueError("Both USD labels and scored rows required")
+    positive_counts=Counter(r[4] for r in scored if r[2])
+    negative_counts=Counter(r[4] for r in scored if not r[2])
     candidates=[]
-    for threshold in sorted({r[4] for r in scored},reverse=True):
-        hits=[r for r in scored if r[4]>=threshold]
-        tp=sum(r[2] for r in hits);fp=len(hits)-tp
-        if tp and fp/negatives<=max_fpr and len(hits)/len(usd)<=max_alert_fraction:
-            candidates.append((tp,-len(hits),threshold))
+    tp=fp=0
+    for threshold in sorted(positive_counts.keys() | negative_counts.keys(),reverse=True):
+        tp+=positive_counts[threshold];fp+=negative_counts[threshold]
+        if tp and fp/negatives<=max_fpr and (tp+fp)/len(usd)<=max_alert_fraction:
+            candidates.append((tp,-(tp+fp),threshold))
     return max(candidates)[2] if candidates else None
+
+def monitor(reference,current,threshold,max_fpr,max_alert_fraction):
+    """Compare fixed USD score categories and missing data, not predicted accuracy."""
+    def distribution(rows):
+        counts=Counter("unscored" if r[4] is None else str(r[4]) for r in rows if r[3]=="USD")
+        return counts,sum(counts.values())
+    a,na=distribution(reference);b,nb=distribution(current)
+    distance=None if not na or not nb else .5*sum(abs(a[k]/na-b[k]/nb) for k in a.keys()|b.keys())
+    metrics=report(current,threshold)["by_currency"].get("USD",{}).get("candidate")
+    return {"reference_usd_rows":na,"current_usd_rows":nb,"score_total_variation":distance,
+            "reference_unscored":a["unscored"],"current_unscored":b["unscored"],
+            "current_fpr_budget_exceeded":None if not metrics or metrics["false_positive_rate_all_legitimate"] is None else metrics["false_positive_rate_all_legitimate"]>max_fpr,
+            "current_alert_capacity_exceeded":None if not metrics else metrics["review_rate"]>max_alert_fraction,
+            "descriptive_only":True,"automatic_policy_change":False}
 
 def report(rows, threshold):
     def one(items):
@@ -71,7 +88,8 @@ def evaluate(validation,holdout,cutoff,*,provenance,max_fpr=.001,max_alert_fract
             "holdout_sha256":hashlib.sha256(holdout).hexdigest(),"threshold":threshold,
             "no_automatic_alert_threshold":threshold is None,
             "budgets":{"max_validation_fpr":max_fpr,"max_validation_alert_fraction":max_alert_fraction},
-            "validation":report(v,threshold),"holdout":report(h,threshold)}
+            "validation":report(v,threshold),"holdout":report(h,threshold),
+            "monitoring":monitor(v,h,threshold,max_fpr,max_alert_fraction)}
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("validation",type=Path);p.add_argument("holdout",type=Path)
