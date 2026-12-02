@@ -1,0 +1,85 @@
+"""Offline threshold selection for the actual enterprise USD schema.
+No production policy change. Validation and holdout must be independently labeled.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+from uuid import UUID
+from .api import TransactionInput, assess
+from .holdout_evaluation import MAX_BYTES, FIELDS, _utc, _metrics
+
+def read_rows(raw, cutoff):
+    if not isinstance(raw,bytes) or not 0<len(raw)<=MAX_BYTES:
+        raise ValueError("Invalid dataset size")
+    rows=[]
+    seen=set()
+    boundary=_utc(cutoff)
+    for i,line in enumerate(raw.splitlines(),1):
+        try:
+            r=json.loads(line)
+            if not isinstance(r,dict) or set(r)!=FIELDS or type(r["label"]) is not bool:
+                raise ValueError("Invalid schema")
+            key=UUID(r["id"])
+            when=_utc(r["observed_at"])
+            if key in seen or when<=boundary:raise ValueError("Duplicate or pre-cutoff row")
+            tx=TransactionInput.model_validate(r["transaction"])
+            score=assess(tx)["rule_score"]
+        except (ValueError,TypeError,KeyError,AttributeError):
+            raise ValueError(f"Invalid row {i}") from None
+        seen.add(key)
+        rows.append((key,when,r["label"],tx.currency,score))
+    if not rows:raise ValueError("Empty dataset")
+    return rows
+
+def select_threshold(rows, max_fpr, max_alert_fraction):
+    if not 0<=max_fpr<1 or not 0<max_alert_fraction<=1:raise ValueError("Invalid budgets")
+    usd=[r for r in rows if r[3]=="USD"]
+    scored=[r for r in usd if r[4] is not None]
+    negatives=sum(not r[2] for r in usd)
+    positives=sum(r[2] for r in usd)
+    if not negatives or not positives or not scored:raise ValueError("Both USD labels and scored rows required")
+    candidates=[]
+    for threshold in sorted({r[4] for r in scored},reverse=True):
+        hits=[r for r in scored if r[4]>=threshold]
+        tp=sum(r[2] for r in hits);fp=len(hits)-tp
+        if tp and fp/negatives<=max_fpr and len(hits)/len(usd)<=max_alert_fraction:
+            candidates.append((tp,-len(hits),threshold))
+    return max(candidates)[2] if candidates else None
+
+def report(rows, threshold):
+    def one(items):
+        def flag(r):
+            return None if r[4] is None else threshold is not None and r[4]>=threshold
+        candidate=_metrics("ALL",[(r[2],flag(r)) for r in items])
+        baseline=_metrics("ALL",[(r[2],None if r[4] is None else r[4]>=60) for r in items])
+        review=[r for r in items if r[4] is None or (not flag(r) and r[4]>=30)]
+        misses=sum(r[2] and r[4] is not None and not flag(r) and r[4]<30 for r in items)
+        return {"candidate":candidate,"baseline_high":baseline,"review_only":len(review),
+                "review_only_fraud":sum(r[2] for r in review),"fraud_outside_alert_and_review":misses}
+    return {"overall":one(rows),"by_currency":{k:one([r for r in rows if r[3]==k]) for k in sorted({r[3] for r in rows})}}
+
+def evaluate(validation,holdout,cutoff,*,provenance,max_fpr=.001,max_alert_fraction=.01):
+    if provenance not in ("synthetic","authorized_holdout"):raise ValueError("Explicit provenance required")
+    v=read_rows(validation,cutoff);h=read_rows(holdout,cutoff)
+    if max(r[1] for r in v)>=min(r[1] for r in h) or {r[0] for r in v}&{r[0] for r in h}:
+        raise ValueError("Partitions overlap or are not chronological")
+    threshold=select_threshold(v,max_fpr,max_alert_fraction)
+    return {"schema":"fraudshield.enterprise-triage-research.v1","policy":"manual-usd-v1",
+            "research_only":True,"production_policy_changed":False,"provenance":provenance,
+            "provenance_verified":False,"validation_sha256":hashlib.sha256(validation).hexdigest(),
+            "holdout_sha256":hashlib.sha256(holdout).hexdigest(),"threshold":threshold,
+            "no_automatic_alert_threshold":threshold is None,
+            "budgets":{"max_validation_fpr":max_fpr,"max_validation_alert_fraction":max_alert_fraction},
+            "validation":report(v,threshold),"holdout":report(h,threshold)}
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument("validation",type=Path);p.add_argument("holdout",type=Path)
+    p.add_argument("--cutoff",required=True);p.add_argument("--provenance",required=True,choices=["synthetic","authorized_holdout"])
+    a=p.parse_args()
+    try:
+        with a.validation.open("rb") as f:v=f.read(MAX_BYTES+1)
+        with a.holdout.open("rb") as f:h=f.read(MAX_BYTES+1)
+        print(json.dumps(evaluate(v,h,a.cutoff,provenance=a.provenance),sort_keys=True,indent=2,allow_nan=False))
+    except (OSError,ValueError):p.exit(2,"Invalid validation or holdout dataset.\n")
+if __name__=="__main__":main()

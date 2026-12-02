@@ -1,0 +1,30 @@
+import unittest,json
+from uuid import UUID
+from enterprise_core.triage_validation import evaluate
+class TriageValidationTests(unittest.TestCase):
+    def row(self,n,label,day,flags=(True,True,True),currency="USD"):
+        return {"id":str(UUID(int=n)),"observed_at":f"2026-02-{day:02}T00:00:00Z","label":label,
+                "transaction":{"amount":"2000","currency":currency,"country_mismatch":flags[0],"new_account":flags[1],"unusual_activity":flags[2]}}
+    def raw(self,rows):return "\n".join(map(json.dumps,rows)).encode()
+    def run_eval(self,v,h,**kwargs):
+        return evaluate(self.raw(v),self.raw(h),"2026-01-01T00:00:00Z",provenance="synthetic",**kwargs)
+    def test_separate_threshold_and_holdout_errors(self):
+        v=[self.row(1,True,1),self.row(2,False,1,(False,False,False))]
+        h=[self.row(3,False,2),self.row(4,True,2,(False,False,False)),self.row(5,True,2,currency="IQD")]
+        r=self.run_eval(v,h,max_fpr=0,max_alert_fraction=.5)
+        self.assertEqual(r["threshold"],100)
+        m=r["holdout"]["overall"]
+        self.assertEqual(m["candidate"]["fp"],1)
+        self.assertEqual(m["fraud_outside_alert_and_review"],1)
+        self.assertEqual(m["review_only_fraud"],1)
+        self.assertFalse(r["production_policy_changed"])
+    def test_tie_abstains_from_alert(self):
+        v=[self.row(1,True,1),self.row(2,False,1)]
+        r=self.run_eval(v,[self.row(3,True,2)],max_fpr=0,max_alert_fraction=.5)
+        self.assertIsNone(r["threshold"])
+        self.assertEqual(r["holdout"]["overall"]["candidate"]["tp"],0)
+        self.assertEqual(r["holdout"]["overall"]["review_only_fraud"],1)
+    def test_reject_leakage(self):
+        v=[self.row(1,True,1),self.row(2,False,1)]
+        for h in [[self.row(1,True,2)],[self.row(3,True,1)]]:
+            with self.assertRaises(ValueError):self.run_eval(v,h)
