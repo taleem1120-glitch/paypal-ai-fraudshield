@@ -6,7 +6,8 @@ import json
 from pathlib import Path
 import numpy as np
 import pandas as pd
-from sklearn.ensemble import HistGradientBoostingClassifier
+from sklearn.ensemble import HistGradientBoostingClassifier, ExtraTreesClassifier
+from time import perf_counter
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
@@ -119,6 +120,8 @@ def benchmark(raw, *, provenance, review_fraction=0.01):
     models = {
         "logistic": make_pipeline(StandardScaler(), LogisticRegression(max_iter=500, random_state=42)),
         "hist_gradient_boosting": HistGradientBoostingClassifier(max_iter=100, max_leaf_nodes=15, random_state=42),
+        "balanced_logistic": make_pipeline(StandardScaler(), LogisticRegression(class_weight="balanced",max_iter=500,random_state=42)),
+        "extra_trees": ExtraTreesClassifier(n_estimators=64,max_depth=18,min_samples_leaf=2,max_features="sqrt",class_weight="balanced",n_jobs=2,random_state=42),
     }
     def measure(vscore, score, probability):
         threshold = float(np.quantile(vscore, 1-review_fraction))
@@ -131,15 +134,37 @@ def benchmark(raw, *, provenance, review_fraction=0.01):
                 "selective":selective_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,threshold),
                 "budgeted":budget_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,threshold)}
     results = {"amount_only":measure(val.Amount.to_numpy(),test.Amount.to_numpy(),False)}
+    predictions = {}
+    validation_rank = {}
     for name, model in models.items():
+        start=perf_counter()
         model.fit(xtr,ytr)
-        results[name] = measure(model.predict_proba(val[FEATURES])[:,1],model.predict_proba(test[FEATURES])[:,1],True)
+        train_seconds=perf_counter()-start
+        start=perf_counter()
+        vscore=model.predict_proba(val[FEATURES])[:,1]
+        score=model.predict_proba(test[FEATURES])[:,1]
+        inference_seconds=perf_counter()-start
+        predictions[name]=(vscore,score)
+        validation_rank[name]=float(average_precision_score(val.Class,vscore))
+        results[name]=measure(vscore,score,True)
+        results[name]["validation_average_precision"]=validation_rank[name]
+        results[name]["timing"]={"fit_seconds":train_seconds,"validation_and_test_seconds":inference_seconds,"rows":len(val)+len(test)}
+    # Fixed blend; no holdout-based selection or weight tuning.
+    names=("logistic","extra_trees")
+    vblend=(predictions[names[0]][0]+predictions[names[1]][0])/2
+    blend=(predictions[names[0]][1]+predictions[names[1]][1])/2
+    results["fixed_blend"]=measure(vblend,blend,False)
+    validation_rank["fixed_blend"]=float(average_precision_score(val.Class,vblend))
+    results["fixed_blend"]["validation_average_precision"]=validation_rank["fixed_blend"]
+    selected=max(validation_rank,key=lambda k:(validation_rank[k],k))
     return {"schema":"fraudshield-research-benchmark-v2","evaluation_status":"exploratory_reused_holdout","dataset_sha256":hashlib.sha256(raw).hexdigest(),
             "provenance":provenance,"provenance_verified":False,"production_compatible":False,
             "split_counts":{k:{"rows":len(v),"fraud":int(v.Class.sum())} for k,v in
                             (("train",train),("validation",val),("test",test))},
             "time_boundaries":[float(a),float(b)],"target_review_fraction":review_fraction,
-            "test_prevalence":float(test.Class.mean()),"models":results}
+            "test_prevalence":float(test.Class.mean()),"models":results,
+            "validation_selected_model":selected,"selection_metric":"validation_average_precision",
+            "selection_limitations":"Ranking by validation AP only; alert-budget constraints require separate acceptance. Reused holdout is exploratory."}
 
 if __name__ == "__main__":
     p=argparse.ArgumentParser(description=__doc__)

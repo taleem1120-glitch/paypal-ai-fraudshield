@@ -17,7 +17,9 @@ class BenchmarkLabTests(unittest.TestCase):
         report=benchmark(self.fixture(),provenance="synthetic")
         self.assertFalse(report["production_compatible"])
         self.assertEqual(report["split_counts"]["test"]["rows"],60)
-        self.assertEqual(set(report["models"]),{"amount_only","logistic","hist_gradient_boosting"})
+        self.assertEqual(set(report["models"]),{"amount_only","logistic","hist_gradient_boosting","balanced_logistic","extra_trees","fixed_blend"})
+        self.assertIn(report["validation_selected_model"],set(report["models"])-{"amount_only"})
+        self.assertIsNone(report["models"]["fixed_blend"]["brier"])
         for m in report["models"].values():
             self.assertTrue(0<=m["average_precision"]<=1)
             self.assertEqual(m["metrics"]["total"],60)
