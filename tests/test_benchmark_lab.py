@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 import pandas as pd
-from enterprise_core.benchmark_lab import benchmark, FEATURES, high_confidence_threshold, selective_report, budget_threshold, budget_report, capacity_threshold
+from enterprise_core.benchmark_lab import benchmark, FEATURES, high_confidence_threshold, selective_report, budget_threshold, budget_report, capacity_threshold, score_drift
 
 class BenchmarkLabTests(unittest.TestCase):
     def fixture(self):
@@ -83,3 +83,19 @@ class BenchmarkLabTests(unittest.TestCase):
         self.assertEqual(r["review_only"],0)
         self.assertEqual(r["missed_fraud_after_review"],2)
         self.assertEqual(r["validation_combined_workload"],0)
+
+    def test_score_drift_frozen_boundaries(self):
+        ref=np.arange(100,dtype=float)
+        same=score_drift(ref,ref)
+        shifted=score_drift(ref,ref+100)
+        self.assertEqual(same["total_variation"],0)
+        self.assertGreater(shifted["total_variation"],.8)
+        self.assertEqual(shifted["above_reference_max"],100)
+        self.assertEqual(sum(shifted["current_counts"]),100)
+
+    def test_drift_handles_ties_and_rejects_nonfinite(self):
+        r=score_drift([1,1,1],[0,1,2])
+        self.assertEqual(sum(r["current_counts"]),3)
+        self.assertEqual(r["below_reference_min"],1)
+        self.assertEqual(r["above_reference_max"],1)
+        with self.assertRaises(ValueError):score_drift([1],[float("nan")])

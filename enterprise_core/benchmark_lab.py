@@ -80,6 +80,25 @@ def capacity_threshold(scores, fraction):
     feasible=ends[ends+1<=fraction*len(s)]
     return float(ordered[feasible[-1]]) if len(feasible) else None
 
+def score_drift(reference, current, *, bins=10):
+    """Descriptive distribution drift using frozen reference quantile boundaries.
+    No automatic retraining or inferred fraud accuracy.
+    """
+    a,b=np.asarray(reference,dtype=float),np.asarray(current,dtype=float)
+    if a.ndim!=1 or b.ndim!=1 or not len(a) or not len(b) or not np.isfinite(a).all() or not np.isfinite(b).all() or not 2<=bins<=20:
+        raise ValueError("Invalid drift sample")
+    cuts=np.unique(np.quantile(a,np.linspace(0,1,bins+1)[1:-1]))
+    # Include outliers in outer bins and keep ties together.
+    p=np.bincount(np.searchsorted(cuts,a,side="right"),minlength=len(cuts)+1)
+    q=np.bincount(np.searchsorted(cuts,b,side="right"),minlength=len(cuts)+1)
+    ps=p/len(a);qs=q/len(b)
+    return {"reference_rows":len(a),"current_rows":len(b),"bins":len(p),
+            "total_variation":float(.5*np.abs(ps-qs).sum()),
+            "reference_counts":p.tolist(),"current_counts":q.tolist(),
+            "below_reference_min":int(np.sum(b<a.min())),
+            "above_reference_max":int(np.sum(b>a.max())),
+            "descriptive_only":True}
+
 def budget_report(vlabels, vscores, labels, scores, review_threshold):
     y=np.asarray(labels); s=np.asarray(scores)
     threshold=budget_threshold(vlabels,vscores)
@@ -95,6 +114,9 @@ def budget_report(vlabels, vscores, labels, scores, review_threshold):
             "validation_combined_workload":int(np.sum(va | ((vs>=review_threshold) if review_threshold is not None else np.zeros(len(vs),dtype=bool)))),
             "holdout_combined_workload":int(np.sum(alerts|review)),
             "holdout_combined_workload_fraction":float(np.mean(alerts|review)),
+            "holdout_alert_budget_exceeded":float(np.mean(alerts))>0.01,
+            "holdout_fpr_target_exceeded":metrics["false_positive_rate_all_legitimate"] is not None and metrics["false_positive_rate_all_legitimate"]>0.001,
+            "score_drift":score_drift(vs,s),
             "review_only":int(review.sum()),"review_only_fraud":int(np.sum(review&(y==1))),
             "missed_fraud_after_review":int(np.sum((~alerts)&(~review)&(y==1))),
             "no_alerts":not bool(alerts.any()),"research_only":True}
