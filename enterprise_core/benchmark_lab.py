@@ -70,17 +70,31 @@ def budget_threshold(labels, scores, *, max_false_positive_rate=0.001, max_revie
     best=candidates[np.argmax(tp[candidates])]
     return float(ss[ends[best]])
 
+def capacity_threshold(scores, fraction):
+    """Highest coverage under validation capacity without splitting tied scores."""
+    s=np.asarray(scores,dtype=float)
+    if s.ndim!=1 or not len(s) or not np.isfinite(s).all() or not 0<fraction<=1:
+        raise ValueError("Invalid review capacity input")
+    ordered=np.sort(s)[::-1]
+    ends=np.flatnonzero(np.r_[ordered[1:]!=ordered[:-1],True])
+    feasible=ends[ends+1<=fraction*len(s)]
+    return float(ordered[feasible[-1]]) if len(feasible) else None
+
 def budget_report(vlabels, vscores, labels, scores, review_threshold):
     y=np.asarray(labels); s=np.asarray(scores)
     threshold=budget_threshold(vlabels,vscores)
     alerts=np.zeros(len(s),dtype=bool) if threshold is None else s>=threshold
-    review=(~alerts)&(s>=review_threshold)
+    review=(~alerts)&(s>=review_threshold) if review_threshold is not None else np.zeros(len(s),dtype=bool)
     metrics=evaluate_labeled_predictions(("UNK",bool(a),bool(b)) for a,b in zip(y,alerts))["overall"]
     vy=np.asarray(vlabels); vs=np.asarray(vscores)
     va=np.zeros(len(vs),dtype=bool) if threshold is None else vs>=threshold
     return {"threshold":threshold,"max_validation_fpr":0.001,"max_validation_alert_fraction":0.01,
             "validation_fp":int(np.sum(va&(vy==0))),"validation_alerts":int(va.sum()),
             "validation_tp":int(np.sum(va&(vy==1))),"alert_metrics":metrics,
+            "validation_review_threshold":review_threshold,
+            "validation_combined_workload":int(np.sum(va | ((vs>=review_threshold) if review_threshold is not None else np.zeros(len(vs),dtype=bool)))),
+            "holdout_combined_workload":int(np.sum(alerts|review)),
+            "holdout_combined_workload_fraction":float(np.mean(alerts|review)),
             "review_only":int(review.sum()),"review_only_fraud":int(np.sum(review&(y==1))),
             "missed_fraud_after_review":int(np.sum((~alerts)&(~review)&(y==1))),
             "no_alerts":not bool(alerts.any()),"research_only":True}
@@ -132,7 +146,7 @@ def benchmark(raw, *, provenance, review_fraction=0.01):
                 "brier":float(brier_score_loss(test.Class,score)) if probability else None,
                 "review_fraction_observed":float(flags.mean()),"metrics":m,
                 "selective":selective_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,threshold),
-                "budgeted":budget_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,threshold)}
+                "budgeted":budget_report(val.Class.to_numpy(),vscore,test.Class.to_numpy(),score,capacity_threshold(vscore,review_fraction))}
     results = {"amount_only":measure(val.Amount.to_numpy(),test.Amount.to_numpy(),False)}
     predictions = {}
     validation_rank = {}
@@ -146,7 +160,7 @@ def benchmark(raw, *, provenance, review_fraction=0.01):
         inference_seconds=perf_counter()-start
         predictions[name]=(vscore,score)
         validation_rank[name]=float(average_precision_score(val.Class,vscore))
-        results[name]=measure(vscore,score,True)
+        results[name]=measure(vscore,score,name!="balanced_logistic")
         results[name]["validation_average_precision"]=validation_rank[name]
         results[name]["timing"]={"fit_seconds":train_seconds,"validation_and_test_seconds":inference_seconds,"rows":len(val)+len(test)}
     # Fixed blend; no holdout-based selection or weight tuning.
@@ -157,6 +171,8 @@ def benchmark(raw, *, provenance, review_fraction=0.01):
     validation_rank["fixed_blend"]=float(average_precision_score(val.Class,vblend))
     results["fixed_blend"]["validation_average_precision"]=validation_rank["fixed_blend"]
     selected=max(validation_rank,key=lambda k:(validation_rank[k],k))
+    feasible=[k for k in validation_rank if results[k]["budgeted"]["validation_tp"]>0]
+    selected_budget=max(feasible,key=lambda k:(results[k]["budgeted"]["validation_tp"],-results[k]["budgeted"]["validation_fp"],validation_rank[k],k)) if feasible else None
     return {"schema":"fraudshield-research-benchmark-v2","evaluation_status":"exploratory_reused_holdout","dataset_sha256":hashlib.sha256(raw).hexdigest(),
             "provenance":provenance,"provenance_verified":False,"production_compatible":False,
             "split_counts":{k:{"rows":len(v),"fraud":int(v.Class.sum())} for k,v in
@@ -164,6 +180,8 @@ def benchmark(raw, *, provenance, review_fraction=0.01):
             "time_boundaries":[float(a),float(b)],"target_review_fraction":review_fraction,
             "test_prevalence":float(test.Class.mean()),"models":results,
             "validation_selected_model":selected,"selection_metric":"validation_average_precision",
+            "validation_budget_selected_model":selected_budget,
+            "budget_selection_metric":"max validation true alerts, then min false alerts, then validation AP; no holdout selection",
             "selection_limitations":"Ranking by validation AP only; alert-budget constraints require separate acceptance. Reused holdout is exploratory."}
 
 if __name__ == "__main__":

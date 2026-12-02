@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 import pandas as pd
-from enterprise_core.benchmark_lab import benchmark, FEATURES, high_confidence_threshold, selective_report, budget_threshold, budget_report
+from enterprise_core.benchmark_lab import benchmark, FEATURES, high_confidence_threshold, selective_report, budget_threshold, budget_report, capacity_threshold
 
 class BenchmarkLabTests(unittest.TestCase):
     def fixture(self):
@@ -72,3 +72,14 @@ class BenchmarkLabTests(unittest.TestCase):
         for y,s in [([0,0],[.1,.2]),([0,1],[.1,float("nan")]),([0,1],[.1])]:
             with self.assertRaises(ValueError):
                 budget_threshold(y,s)
+
+    def test_capacity_threshold_does_not_split_ties(self):
+        self.assertIsNone(capacity_threshold([.9,.9,.1,.0],.25))
+        self.assertEqual(capacity_threshold([.9,.9,.1,.0],.5),.9)
+        self.assertEqual(capacity_threshold([.9,.8,.1,.0],.25),.9)
+
+    def test_review_capacity_and_holdout_shift_are_visible(self):
+        r=budget_report([0,0,1,1],[.1,.2,.8,.9],[0,1,1],[.99,.95,.01],None)
+        self.assertEqual(r["review_only"],0)
+        self.assertEqual(r["missed_fraud_after_review"],2)
+        self.assertEqual(r["validation_combined_workload"],0)
