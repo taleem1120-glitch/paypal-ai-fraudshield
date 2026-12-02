@@ -293,6 +293,74 @@ class PostgreSQLRLSTests(unittest.TestCase):
             self.assertEqual(session.scalar(text("SELECT count(*) FROM audit_events")), 0)
 
 
+    def test_bounded_concurrent_transaction_intake(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from time import perf_counter
+        import hashlib
+        import json
+        from audit_reporting import create_audit_report, export_audit_json
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+
+        principal = VerifiedPrincipal(self.subject, "test", "test")
+        case = create_case(self.session, tenant_id=self.tenant_a,
+                           actor_id=self.subject, title="Concurrent synthetic intake")
+        self.session.commit()
+        case_id = case.id
+        # 24 unique requests, each submitted twice concurrently. All bytes fictional.
+        items = [(str(uuid4()), export_audit_json(create_audit_report(
+            {}, i, False, 0, "low", "review", [])).encode()) for i in range(24)]
+        self.assertEqual(len({hashlib.sha256(raw).hexdigest() for _,raw in items}),24)
+        def submit(item):
+            key, raw = item
+            start = perf_counter()
+            with Session(self.engine) as session, session.begin():
+                session.execute(text("SET LOCAL statement_timeout = '10s'"))
+                receipt = evidence.record_transaction(session, principal, self.tenant_a,
+                                                       case_id, key, raw)
+            return key, receipt, perf_counter()-start
+        start = perf_counter()
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(submit, items + list(reversed(items))))
+        elapsed = perf_counter()-start
+        expected = {key:hashlib.sha256(raw).hexdigest() for key,raw in items}
+        for key,receipt,_ in results:
+            self.assertEqual(receipt["sha256"],expected[key])
+            self.assertEqual(receipt["case_id"],case_id)
+        # Conflicting payloads for the same NEW key: exactly one wins; the loser
+        # rolls back its tentative evidence and custody event in the same transaction.
+        key = str(uuid4())
+        alternatives = [export_audit_json(create_audit_report(
+            {}, i, False, 0, "low", "review", [])).encode() for i in (100,101)]
+        def contend(raw):
+            try:
+                return submit((key,raw))[1]["sha256"]
+            except evidence.RequestConflict:
+                return None
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(contend,alternatives))
+        self.assertEqual(sum(x is not None for x in outcomes),1)
+        winner = next(x for x in outcomes if x is not None)
+        winner_raw = next(raw for raw in alternatives if hashlib.sha256(raw).hexdigest()==winner)
+        with Session(self.engine) as session, session.begin():
+            self.assertEqual(evidence.retrieve(session,principal,self.tenant_a,case_id,winner),winner_raw)
+            self.assertEqual(session.scalar(text("SELECT count(*) FROM transaction_receipts")),25)
+            self.assertEqual(session.scalar(text("SELECT count(*) FROM case_evidence")),25)
+            self.assertEqual(session.scalar(text("SELECT count(*) FROM audit_events WHERE event_type='evidence.preserved'")),25)
+            for _,raw in items:
+                digest=hashlib.sha256(raw).hexdigest()
+                self.assertEqual(evidence.retrieve(session,principal,self.tenant_a,case_id,digest),raw)
+        durations=sorted(x[2]*1000 for x in results)
+        import math
+        print("FRAUDSHIELD_CONCURRENT_INTAKE "+json.dumps({
+            "requests":len(results),"workers":4,"unique_requests":24,
+            "elapsed_seconds":round(elapsed,6),"requests_per_second":round(len(results)/elapsed,3),
+            "p50_ms":round(durations[math.ceil(.5*len(durations))-1],3),
+            "p95_ms":round(durations[math.ceil(.95*len(durations))-1],3),
+            "max_ms":round(durations[-1],3),"conflict_rollback_passed":True,
+            "scope":"synthetic local PostgreSQL service calls; not HTTP or production SLA"
+        },sort_keys=True),flush=True)
+
     def test_runtime_engine_restart_preserves_receipts_and_custody(self):
         from audit_reporting import create_audit_report, export_audit_json
         from enterprise_core import evidence
