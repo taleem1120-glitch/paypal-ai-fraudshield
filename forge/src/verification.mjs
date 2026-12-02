@@ -1,6 +1,7 @@
 import {parseReceipt} from "./receipt.mjs";
 
 export async function lookupReceipts(invoke, caseId) {
+  if (typeof caseId !== "string" || caseId.length > 128) throw Error("Enter a valid case UUID.");
   const id = caseId.trim().toLowerCase();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id))
     throw Error("Enter a valid case UUID.");

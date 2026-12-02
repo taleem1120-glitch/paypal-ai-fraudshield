@@ -30,8 +30,8 @@ test("reviewed linking verifies and confirms the saved receipt", async () => {
     if (options) { writes++; current = JSON.parse(options.body); return {ok:true}; }
     return current ? {ok:true,json:async () => ({value:current})} : {status:404};
   };
-  const result = await saveReviewedReceipt(request, 42, receipt, null, async () => "verified");
-  assert.deepEqual(result, {saved:receipt,time:"verified"});
+  const result = await saveReviewedReceipt(request, 42, receipt, null, async () => "2026-12-01T12:00:00Z");
+  assert.deepEqual(result, {saved:receipt,time:"2026-12-01T12:00:00Z"});
   assert.equal(writes, 1);
 });
 test("stale or unreadable reference prevents overwriting", async () => {
@@ -54,7 +54,21 @@ test("change during verification prevents save", async () => {
   };
   await assert.rejects(saveReviewedReceipt(request,42,receipt,null,async () => {
     current = {...receipt,sha256:"b".repeat(64)};
-    return "verified";
+    return "2026-12-01T12:00:00Z";
   }), /changed during verification/);
   assert.equal(writes,0);
+});
+
+test("invalid verification timestamp never writes an issue property", async () => {
+  let writes=0;
+  const request=async (_, options)=>{if(options){writes++;return {ok:true};}return {status:404};};
+  for(const invalid of [undefined,null,"not-a-date",42]){
+    await assert.rejects(saveReviewedReceipt(request,42,receipt,null,async()=>invalid),/timestamp/);
+  }
+  assert.equal(writes,0);
+});
+test("oversized issue id is rejected before network access",async()=>{
+  let calls=0;
+  await assert.rejects(issueReceipt(async()=>{calls++;},"1".repeat(21)));
+  assert.equal(calls,0);
 });

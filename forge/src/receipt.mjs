@@ -11,7 +11,7 @@ export function parseReceipt(text) {
   return {schema: value.schema, case_id: value.case_id, sha256: value.sha256};
 }
 export async function issueReceipt(request, id, input) {
-  if (!/^\d+$/.test(String(id))) throw Error("Issue unavailable.");
+  if (!/^[0-9]{1,20}$/.test(String(id))) throw Error("Issue unavailable.");
   const url = "/rest/api/3/issue/" + id + "/properties/fraudshield.receipt.v1";
   if (input !== undefined) {
     const receipt = parseReceipt(input);
@@ -38,6 +38,8 @@ export async function saveReviewedReceipt(request, id, receipt, expected, verify
   if (!sameReceipt(await issueReceipt(request, id), expected))
     throw Error("The issue reference changed. Refresh the receipt and review before linking.");
   const time = await verify(candidate);
+  if (typeof time !== "string" || !Number.isFinite(Date.parse(time)))
+    throw Error("Verification timestamp unavailable. No reference was saved.");
   if (!sameReceipt(await issueReceipt(request, id), expected))
     throw Error("The issue reference changed during verification. Refresh and review before linking.");
   await issueReceipt(request, id, JSON.stringify(candidate));

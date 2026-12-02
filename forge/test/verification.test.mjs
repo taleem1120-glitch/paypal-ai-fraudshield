@@ -27,3 +27,11 @@ test("Confluence verifies the configured receipt on its dedicated route", async 
   };
   assert.equal(await verifyStored(invoke, receipt, "confluence"), time);
 });
+
+test("lookup rejects non-string and oversized identifiers before invoking remote",async()=>{
+  let calls=0;
+  for(const id of [null,42,{}, " ".repeat(129)]){
+    await assert.rejects(lookupReceipts(async()=>{calls++;},id),/UUID/);
+  }
+  assert.equal(calls,0);
+});
