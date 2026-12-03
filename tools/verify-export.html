@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-0yzVgo1Bi5HJnrX0dXEw9TG3durC3sMiMYfoRKiK/Us='; style-src 'sha256-FGN/UVeDKZscRHyUz+8/ztBP8LEzwgeer6JLlFN59G0='; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Verify a FraudShield evidence export</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#182637;background:#f5f7f9}main{max-width:42rem;margin:2rem auto;padding:1.4rem;background:white}h1{line-height:1.15}label{display:block;font-weight:600;margin:1.2rem 0 .4rem}textarea,input,button{box-sizing:border-box;max-width:100%;font:inherit}textarea{width:100%;min-height:7rem}button{display:block;margin:1.4rem 0;padding:.6rem 1rem}output{display:block;overflow-wrap:anywhere;white-space:pre-line}
+</style>
+<main>
+<h1>Verify a FraudShield evidence export</h1>
+<p>Copy the receipt from a separately trusted case record. Select the exported original on this device.</p>
+<label for="receipt">Case receipt (JSON)</label><textarea id="receipt" maxlength="512" spellcheck="false"></textarea>
+<label for="original">Exported original (up to 1 MiB)</label><input type="file" id="original">
+<button id="check" type="button">Compare original with receipt</button>
+<output id="result" role="status" aria-live="polite"></output>
+<p>The comparison uses the exact file bytes. Case attribution depends on the source of the receipt. Offline checks do not create custody events.</p>
+</main>
+<script>
+"use strict";
+const receipt = document.getElementById("receipt");
+const original = document.getElementById("original");
+const result = document.getElementById("result");
+let revision = 0;
+
+function reset() {
+  revision++;
+  result.textContent = "";
+}
+receipt.addEventListener("input", reset);
+original.addEventListener("change", reset);
+
+document.getElementById("check").addEventListener("click", async () => {
+  const current = ++revision;
+  const file = original.files[0];
+  result.textContent = "";
+  let record;
+  try {
+    record = JSON.parse(receipt.value);
+    if (!record || Object.keys(record).sort().join(",") !== "case_id,schema,sha256" ||
+        record.schema !== "fraudshield-receipt-v1" ||
+        typeof record.case_id !== "string" || record.case_id.length !== 36 ||
+        !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(record.case_id) ||
+        typeof record.sha256 !== "string" || record.sha256.length !== 64 ||
+        !/^[0-9a-f]{64}$/.test(record.sha256)) throw new Error();
+  } catch {
+    result.textContent = "Invalid receipt. Copy the complete receipt from the case record.";
+    return;
+  }
+  if (!file || !file.size || file.size > 1048576) {
+    result.textContent = "Select a nonempty original of at most 1 MiB.";
+    return;
+  }
+  try {
+    const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    if (current !== revision) return;
+    const actual = Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, "0")).join("");
+    const verdict = actual === record.sha256 ? "MATCH" : "MISMATCH";
+    result.textContent = verdict + "\nCase from receipt: " + record.case_id +
+      "\nReceipt SHA-256: " + record.sha256 + "\nFile SHA-256: " + actual;
+  } catch {
+    if (current === revision) result.textContent = "Unable to hash this file. Open the downloaded verifier in a browser with Web Crypto support.";
+  }
+});
+</script>
+</html>

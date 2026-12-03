@@ -54,3 +54,7 @@ For the first smoke check, request GET /cases without credentials and expect HTT
 
 
 For Render's Docker evidence service, set the health check path to `/healthz`. This unauthenticated liveness endpoint returns only `{"status":"ok"}` after successful application startup; it is not a continuous database readiness or security certification check. Retain the protected `/cases` HTTP 401 check and the authenticated end-to-end pilot checks. Disable automatic deployment during candidate validation. Use only the explicitly selected free compute plan and review usage limits before adding payment details.
+
+## Recipient check without a FraudShield account
+
+The exporting investigator selects **Prepare verified export** in Enterprise cases and downloads the original bytes. The recipient obtains the generic **offline verifier** from a trusted distribution of this repository or workbench, and the receipt from a separately trusted case record. Open the HTML locally, paste the receipt, select the original, and compare. Record the displayed case ID and both digests. Changing even a newline should produce MISMATCH. Anyone holding both inputs can perform the check offline. Custody recording and access revocation apply to the service; a downloaded copy remains with its recipient. Use authorized recipients and the organization's approved delivery channel.
