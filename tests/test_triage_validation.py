@@ -43,3 +43,15 @@ class TriageValidationTests(unittest.TestCase):
         r=self.run_eval(v,[self.row(3,True,2,currency="IQD")],max_fpr=0,max_alert_fraction=.5)["monitoring"]
         self.assertIsNone(r["score_total_variation"])
         self.assertIsNone(r["current_fpr_budget_exceeded"])
+
+    def test_abstentions_cannot_dilute_threshold_false_positive_rate(self):
+        validation = [self.row(1, True, 1), self.row(2, False, 1)]
+        validation.extend(self.row(i, False, 1, (None, False, False)) for i in range(3, 12))
+        holdout = [self.row(12, True, 2), self.row(13, False, 2)]
+        result = self.run_eval(validation, holdout, max_fpr=.1, max_alert_fraction=1)
+        self.assertIsNone(result["threshold"])
+
+    def test_no_scored_legitimate_validation_abstains(self):
+        validation = [self.row(1, True, 1), self.row(2, False, 1, (None, False, False))]
+        result = self.run_eval(validation, [self.row(3, False, 2)], max_alert_fraction=1)
+        self.assertIsNone(result["threshold"])

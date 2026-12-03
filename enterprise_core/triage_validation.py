@@ -37,9 +37,12 @@ def select_threshold(rows, max_fpr, max_alert_fraction):
     if not 0<=max_fpr<1 or not 0<max_alert_fraction<=1:raise ValueError("Invalid budgets")
     usd=[r for r in rows if r[3]=="USD"]
     scored=[r for r in usd if r[4] is not None]
-    negatives=sum(not r[2] for r in usd)
+    negatives=sum(not r[2] for r in scored)
     positives=sum(r[2] for r in usd)
-    if not negatives or not positives or not scored:raise ValueError("Both USD labels and scored rows required")
+    if not positives or not any(not r[2] for r in usd):
+        raise ValueError("Both USD labels required")
+    if not negatives:
+        return None
     positive_counts=Counter(r[4] for r in scored if r[2])
     negative_counts=Counter(r[4] for r in scored if not r[2])
     candidates=[]
@@ -58,7 +61,9 @@ def monitor(reference,current,threshold,max_fpr,max_alert_fraction):
     a,na=distribution(reference);b,nb=distribution(current)
     distance=None if not na or not nb else .5*sum(abs(a[k]/na-b[k]/nb) for k in a.keys()|b.keys())
     metrics=report(current,threshold)["by_currency"].get("USD",{}).get("candidate")
-    return {"reference_usd_rows":na,"current_usd_rows":nb,"score_total_variation":distance,
+    scored_fpr = metrics["false_positive_rate_scored"] if metrics else None
+    return {"current_scored_fpr_budget_exceeded": None if scored_fpr is None else scored_fpr > max_fpr,
+            "reference_usd_rows":na,"current_usd_rows":nb,"score_total_variation":distance,
             "reference_unscored":a["unscored"],"current_unscored":b["unscored"],
             "current_fpr_budget_exceeded":None if not metrics or metrics["false_positive_rate_all_legitimate"] is None else metrics["false_positive_rate_all_legitimate"]>max_fpr,
             "current_alert_capacity_exceeded":None if not metrics else metrics["review_rate"]>max_alert_fraction,
@@ -88,6 +93,7 @@ def evaluate(validation,holdout,cutoff,*,provenance,max_fpr=.001,max_alert_fract
             "holdout_sha256":hashlib.sha256(holdout).hexdigest(),"threshold":threshold,
             "no_automatic_alert_threshold":threshold is None,
             "budgets":{"max_validation_fpr":max_fpr,"max_validation_alert_fraction":max_alert_fraction},
+            "threshold_fpr_denominator":"scored_legitimate_usd",
             "validation":report(v,threshold),"holdout":report(h,threshold),
             "monitoring":monitor(v,h,threshold,max_fpr,max_alert_fraction)}
 def main():
