@@ -53,3 +53,34 @@ class EnterprisePagesTests(unittest.TestCase):
                     self.assertEqual(len(app.selectbox[0].options), 50)
             finally:
                 engine.dispose()
+
+    def test_investigator_export_includes_offline_verifier_and_case_receipt(self):
+        import json
+        from streamlit.testing.v1 import AppTest
+        from audit_reporting import create_audit_report, export_audit_json
+        from enterprise_core.evidence import preserve
+
+        tenant = str(uuid4())
+        principal = VerifiedPrincipal("investigator", "https://fixture.invalid/", "fixture")
+        access = EnterpriseSession(principal, TenantContext(tenant, "investigator", "investigator"))
+        raw = export_audit_json(create_audit_report({}, 0, False, 0, "low", "review", [])).encode()
+        with tempfile.TemporaryDirectory() as tmp:
+            url = "sqlite:///" + str(Path(tmp) / "pilot.db")
+            engine = make_engine(url)
+            self.addCleanup(engine.dispose)
+            initialize_schema(engine)
+            with Session(engine) as session, session.begin():
+                session.add(TenantMembership(tenant_id=tenant, subject_id="investigator", role="investigator"))
+                case = create_case(session, tenant_id=tenant, actor_id="investigator", title="Pilot")
+                receipt = preserve(session, principal, tenant, case.id, raw)
+            root = Path(__file__).resolve().parents[1]
+            with patch.dict("os.environ", {"FRAUDSHIELD_DATABASE_URL": url}), patch(
+                    "enterprise_core.streamlit_auth.require_page_enterprise_access", return_value=access), patch(
+                    "streamlit.download_button") as download:
+                app = AppTest.from_file(str(root / "pages/3_Enterprise_Cases.py")).run()
+                button = next(b for b in app.button if b.label == "Prepare verified export")
+                button.click().run()
+                self.assertFalse(app.exception)
+                self.assertIn(receipt, [json.loads(block.value) for block in app.code])
+                self.assertEqual(download.call_args_list[0].args[1], raw)
+                self.assertEqual(download.call_args_list[1].args[1], (root / "tools/verify-export.html").read_bytes())

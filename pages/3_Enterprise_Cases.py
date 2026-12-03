@@ -1,5 +1,6 @@
 """Tenant-scoped durable case and evidence workbench."""
 import json
+from pathlib import Path
 
 import streamlit as st
 from sqlalchemy.exc import SQLAlchemyError
@@ -105,7 +106,13 @@ try:
         if st.button("Prepare verified export", disabled=len(digest) != 64):
             with sessions.begin() as session:
                 raw = evidence.retrieve(session, principal, tenant, case_id, digest)
-            st.download_button("Download original bytes", raw, "audit.json", "application/octet-stream")
+            st.download_button("Download original bytes", raw, "audit.json", "application/octet-stream", on_click="ignore")
+            receipt = {"schema": "fraudshield-receipt-v1", "case_id": case_id, "sha256": digest}
+            st.code(json.dumps(receipt), language="json")
+            verifier = Path(__file__).resolve().parents[1] / "tools" / "verify-export.html"
+            st.download_button("Download offline verifier", verifier.read_bytes(), "verify-export.html",
+                               "text/html", on_click="ignore")
+            st.caption("Send the receipt through a separately trusted channel. The recipient can compare the exported file locally.")
 except (AuthorizationDenied, LookupError):
     st.error("Case or evidence unavailable for this account.")
 except ValueError as exc:
