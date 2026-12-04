@@ -1,0 +1,39 @@
+name: Forge pilot deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      forge_cli_version:
+        description: Exact approved Forge CLI version
+        required: true
+        default: '16.0.0'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  check-enterprise-candidate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Check readiness of the enterprise revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          BRANCH: enterprise/fraudshield-enterprise-x-foundation
+        run: |
+          set -euo pipefail
+          sha=$(gh api "repos/$REPOSITORY/git/ref/heads/$BRANCH" --jq '.object.sha')
+          ci=$(gh api --method GET "repos/$REPOSITORY/actions/workflows/tests.yml/runs" \
+            -f head_sha="$sha" -f branch="$BRANCH" -f event=push -f status=success \
+            --jq '.workflow_runs[0].html_url // empty')
+          {
+            echo "### Enterprise pilot preflight"
+            echo "Candidate: \`$sha\`"
+            echo "This main-branch check does not deploy or install an app."
+            echo "To deploy, run this workflow on \`$BRANCH\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+          test -n "$ci" || { echo "::error::No successful push CI found for $sha"; exit 1; }
+          echo "[Successful enterprise CI]($ci)" >> "$GITHUB_STEP_SUMMARY"
