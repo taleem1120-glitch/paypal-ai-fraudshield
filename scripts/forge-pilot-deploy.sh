@@ -29,6 +29,8 @@ if [ "$status" != 401 ]; then
     echo "Remote preflight failed: expected HTTP 401 without credentials."
     exit 1
 fi
+curl --silent --show-error --fail --max-time 15 --max-filesize 1048576 --proto '=https' \
+    "${FRAUDSHIELD_FORGE_REMOTE_URL%/}/openapi.json" | python3 "$(dirname "$0")/check_forge_remote_contract.py"
 cd "$(dirname "$0")/../forge"
 npm ci --ignore-scripts --no-audit --no-fund
 npm test

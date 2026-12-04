@@ -6,6 +6,7 @@ on:
       forge_cli_version:
         description: Exact approved Forge CLI version (no ranges)
         required: true
+        default: '16.0.0'
         type: string
 
 permissions:
