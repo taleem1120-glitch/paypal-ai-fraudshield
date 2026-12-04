@@ -57,3 +57,19 @@ class TriageValidationTests(unittest.TestCase):
         validation = [self.row(1, True, 1), self.row(2, False, 1, (None, False, False))]
         result = self.run_eval(validation, [self.row(3, False, 2)], max_alert_fraction=1)
         self.assertIsNone(result["threshold"])
+
+    def test_staff_capacity_counts_manual_cases_across_currencies(self):
+        validation = [self.row(1, True, 1), self.row(2, False, 1)]
+        holdout = [self.row(3, True, 2, currency="IQD"), self.row(4, False, 2)]
+        for limit, exceeded in ((None, None), (0, True), (.5, True), (1, False)):
+            with self.subTest(limit=limit):
+                result = self.run_eval(validation, holdout, max_queue_fraction=limit)
+                monitor = result["monitoring"]
+                self.assertFalse(monitor["current_alert_capacity_exceeded"])
+                self.assertIs(monitor["all_currency_queue_capacity_exceeded"], exceeded)
+                self.assertEqual(result["holdout"]["overall"]["workload"]["total_queued"], 2)
+
+    def test_invalid_staff_capacity_is_rejected(self):
+        for invalid in (-.1, 1.1, float("nan"), float("inf")):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "Queue fraction"):
+                self.run_eval([], [], max_queue_fraction=invalid)
