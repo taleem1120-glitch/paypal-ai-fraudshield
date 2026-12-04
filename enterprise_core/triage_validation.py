@@ -77,7 +77,14 @@ def report(rows, threshold):
         baseline=_metrics("ALL",[(r[2],None if r[4] is None else r[4]>=60) for r in items])
         review=[r for r in items if r[4] is None or (not flag(r) and r[4]>=30)]
         misses=sum(r[2] and r[4] is not None and not flag(r) and r[4]<30 for r in items)
-        return {"candidate":candidate,"baseline_high":baseline,"review_only":len(review),
+        alerts = candidate["tp"] + candidate["fp"]
+        queued = alerts + len(review)
+        workload = {
+            "alert_rows": alerts, "manual_only_rows": len(review), "total_queued": queued,
+            "fraction_queued": queued / len(items) if items else None,
+            "legitimate_queued": candidate["fp"] + sum(not r[2] for r in review),
+        }
+        return {"workload":workload,"candidate":candidate,"baseline_high":baseline,"review_only":len(review),
                 "review_only_fraud":sum(r[2] for r in review),"fraud_outside_alert_and_review":misses}
     return {"overall":one(rows),"by_currency":{k:one([r for r in rows if r[3]==k]) for k in sorted({r[3] for r in rows})}}
 

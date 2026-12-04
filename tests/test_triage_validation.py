@@ -17,6 +17,8 @@ class TriageValidationTests(unittest.TestCase):
         self.assertEqual(m["candidate"]["fp"],1)
         self.assertEqual(m["fraud_outside_alert_and_review"],1)
         self.assertEqual(m["review_only_fraud"],1)
+        self.assertEqual(m["workload"], {"alert_rows": 1, "manual_only_rows": 1,
+                         "total_queued": 2, "fraction_queued": 2/3, "legitimate_queued": 1})
         self.assertFalse(r["production_policy_changed"])
     def test_tie_abstains_from_alert(self):
         v=[self.row(1,True,1),self.row(2,False,1)]
