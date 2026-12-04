@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {lookupReceipts, verifyStored} from "../src/verification.mjs";
+import {verifyLinkedReceipt} from "../src/receipt.mjs";
 const receipt = {schema:"fraudshield-receipt-v1",case_id:"12345678-1234-1234-1234-123456789abc",sha256:"a".repeat(64)};
 const time = "2026-11-27T10:00:00Z";
 test("lookup limits references to the requested case", async () => {
@@ -34,4 +35,30 @@ test("lookup rejects non-string and oversized identifiers before invoking remote
     await assert.rejects(lookupReceipts(async()=>{calls++;},id),/UUID/);
   }
   assert.equal(calls,0);
+});
+
+test("Jira displays success only if both issue reads match the verified original", async () => {
+  for (const after of [receipt, {...receipt, sha256: "b".repeat(64)}, null, "unreadable"]) {
+    const states = [receipt, after];
+    const request = async () => {
+      const value = states.shift();
+      if (value === "unreadable") return {ok: false, status: 503};
+      if (value === null) return {ok: false, status: 404};
+      return {ok: true, json: async () => ({value})};
+    };
+    const result = verifyLinkedReceipt(request, 1, receipt, async checked => {
+      assert.deepEqual(checked, receipt);
+      return time;
+    });
+    if (after === receipt) assert.equal(await result, time);
+    else await assert.rejects(result);
+    assert.equal(states.length, 0);
+  }
+});
+
+test("a removed issue reference stops verification before contacting the remote", async () => {
+  let calls = 0;
+  await assert.rejects(verifyLinkedReceipt(async () => ({ok: false, status: 404}), 1, receipt,
+    async () => { calls++; return time; }));
+  assert.equal(calls, 0);
 });

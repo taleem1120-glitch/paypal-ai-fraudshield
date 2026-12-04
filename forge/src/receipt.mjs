@@ -48,3 +48,13 @@ export async function saveReviewedReceipt(request, id, receipt, expected, verify
     throw Error("The saved reference changed. Refresh the receipt before continuing.");
   return {saved, time};
 }
+
+export async function verifyLinkedReceipt(request, id, expected, verify) {
+  const current = await issueReceipt(request, id);
+  if (!current || !sameReceipt(current, expected))
+    throw Error("The issue reference changed. Refresh the receipt before verifying.");
+  const time = await verify(current);
+  if (!sameReceipt(await issueReceipt(request, id), current))
+    throw Error("The issue reference changed during verification. Refresh the receipt and verify again.");
+  return time;
+}

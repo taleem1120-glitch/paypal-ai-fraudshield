@@ -1,7 +1,7 @@
 import React, {useEffect, useState} from "react";
 import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useProductContext} from "@forge/react";
 import {invokeRemote, requestJira} from "@forge/bridge";
-import {issueReceipt, parseReceipt, sameReceipt, saveReviewedReceipt} from "./receipt.mjs";
+import {issueReceipt, parseReceipt, verifyLinkedReceipt, saveReviewedReceipt} from "./receipt.mjs";
 import {lookupReceipts, verifyStored} from "./verification.mjs";
 
 function Panel({id}) {
@@ -60,12 +60,11 @@ function Panel({id}) {
       <TextArea id="saved-receipt" isReadOnly value={JSON.stringify(linked)} />
     </>}
     {readable && linked && <Button isDisabled={busy} onClick={() => run(async () => {
-      const current = await issueReceipt(requestJira, id);
-      setLinked(current);
-      if (!sameReceipt(current, linked))
-        throw Error("The issue reference changed. Review the updated link.");
-      const time = await verifyStored(invokeRemote, current);
-      setMessage("Original bytes matched this issue receipt at " + time);
+      setReadable(false);
+      const time = await verifyLinkedReceipt(requestJira, id, linked,
+        current => verifyStored(invokeRemote, current));
+      setReadable(true);
+      setMessage("Original bytes matched the issue receipt observed before and after verification at " + time);
     })}>Verify linked evidence</Button>}
     {readable && !linked && <Button isDisabled={busy} onClick={() => run(async () => {
       setChoices([]);
