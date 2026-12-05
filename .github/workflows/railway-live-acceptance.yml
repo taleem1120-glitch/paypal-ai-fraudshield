@@ -1,0 +1,55 @@
+name: Railway live pilot HTTPS acceptance
+on:
+  push:
+    branches: [deployment/railway-pilot-image-20261205]
+    paths: ['.github/workflows/railway-live-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE: https://resplendent-energy-production-e0d97557.up.railway.app
+    steps:
+      - name: Verify TLS health, API contract and fail-closed access
+        run: |
+          set -eu
+          python - <<'PY'
+          import json, os, ssl, urllib.request, urllib.error, time
+          base = os.environ["BASE"]
+          def request(path, method="GET", token=None):
+              headers = {"Accept": "application/json"}
+              if token: headers["Authorization"] = "Bearer " + token
+              req = urllib.request.Request(base + path, headers=headers, method=method)
+              try:
+                  with urllib.request.urlopen(req, timeout=20, context=ssl.create_default_context()) as resp:
+                      return resp.status, dict(resp.headers), resp.read(1048576)
+              except urllib.error.HTTPError as e:
+                  return e.code, dict(e.headers), e.read(1048576)
+          for attempt in range(3):
+              try:
+                  status, headers, body = request("/healthz")
+                  assert status == 200 and json.loads(body) == {"status":"ok"}, ("health",status)
+                  break
+              except (OSError, AssertionError, ValueError):
+                  if attempt == 2: raise
+                  time.sleep(5)
+          print("PASS: HTTPS certificate validation and health 200")
+          status, headers, body = request("/openapi.json")
+          assert status == 200
+          schema = json.loads(body)
+          assert schema["info"]["title"] == "FraudShield Enterprise X"
+          required = {"/cases": "get", "/forge/cases/pilot": "post", "/forge/cases/{case_id}/receipts": "get", "/forge/cases/{case_id}/receipts/{digest}/verify": "post", "/forge/cases/{case_id}/receipts/{digest}/report-verify": "post"}
+          assert all(verb in schema["paths"].get(path,{}) for path,verb in required.items())
+          print("PASS: expected API contract")
+          for label, token in [("anonymous",None),("malformed","invalid.synthetic.token")]:
+              status, headers, body = request("/cases", token=token)
+              assert status == 401, (label,status)
+              assert "no-store" in {k.lower():v for k,v in headers.items()}.get("cache-control","")
+              print("PASS:",label,"cases request denied with 401 and no-store")
+          status, headers, body = request("/forge/cases/pilot",method="POST")
+          assert status in (401,403,503), ("Forge unauthenticated",status)
+          print("PASS: unprovisioned/unauthenticated Forge pilot denied",status)
+          print("Scope: read-only HTTPS and denial tests; no live authenticated user acceptance.")
+          PY
