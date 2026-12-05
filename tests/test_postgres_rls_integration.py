@@ -81,6 +81,33 @@ class PostgreSQLRLSTests(unittest.TestCase):
                 (self.tenant_a, self.tenant_b),
             )
 
+    def test_db_rejects_evidence_digest_mismatch(self):
+        # Bypass the application service deliberately: verify database defense.
+        with psycopg.connect(APP_URL) as conn:
+            case_id = str(uuid4())
+            conn.execute("SELECT set_config('app.tenant_id', %s, true)", (self.tenant_a,))
+            conn.execute(
+                "INSERT INTO investigation_cases (id, tenant_id, title) VALUES (%s, %s, %s)",
+                (case_id, self.tenant_a, "Synthetic integrity probe"),
+            )
+            payload = b"synthetic integrity payload"
+            import hashlib
+            digest = hashlib.sha256(payload).hexdigest()
+            conn.execute(
+                "INSERT INTO case_evidence (tenant_id, case_id, digest, payload, actor_id) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (self.tenant_a, case_id, digest, payload, self.subject),
+            )
+            with self.assertRaises(psycopg.errors.CheckViolation) as failure:
+                with conn.transaction():
+                    conn.execute(
+                        "INSERT INTO case_evidence (tenant_id, case_id, digest, payload, actor_id) "
+                        "VALUES (%s, %s, %s, %s, %s)",
+                        (self.tenant_a, case_id, "0" * 64, payload, self.subject),
+                    )
+            self.assertEqual(failure.exception.diag.constraint_name, "case_evidence_payload_sha256")
+            conn.rollback()
+
     def test_hosted_runtime_accepts_restricted_role_and_refuses_owner(self):
         from enterprise_core.deployment import validate_runtime_database
         validate_runtime_database(self.engine)
@@ -91,7 +118,33 @@ class PostgreSQLRLSTests(unittest.TestCase):
         finally:
             owner.dispose()
 
-    def test_hosted_runtime_refuses_membership_column_writes(self):
+    def test_hosted_runtime_requires_validated_digest_constraint(self):
+        from enterprise_core.deployment import validate_runtime_database
+        # Disposable CI database only; never exercise schema tampering on Neon or production.
+        with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
+            drop = ("ALTER TABLE public.case_evidence DROP CONSTRAINT IF EXISTS "
+                    "case_evidence_payload_sha256")
+            add = ("ALTER TABLE public.case_evidence ADD CONSTRAINT "
+                   "case_evidence_payload_sha256 CHECK "
+                   "(digest = encode(sha256(payload), 'hex'))")
+            try:
+                owner.execute(drop)
+                with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                    validate_runtime_database(self.engine)
+                owner.execute(add + " NOT VALID")
+                with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                    validate_runtime_database(self.engine)
+                owner.execute(drop)
+                owner.execute("ALTER TABLE public.case_evidence ADD CONSTRAINT "
+                              "case_evidence_payload_sha256 CHECK (true)")
+                with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                    validate_runtime_database(self.engine)
+            finally:
+                owner.execute(drop)
+                owner.execute(add)
+        validate_runtime_database(self.engine)
+
+
         from enterprise_core.deployment import validate_runtime_database
         with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
             owner.execute("GRANT UPDATE(role) ON tenant_memberships TO fraudshield_app")
