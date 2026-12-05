@@ -53,20 +53,39 @@ jobs:
           test -z "$CONFIGURED_APP" || test "$CONFIGURED_APP" = "$FRAUDSHIELD_FORGE_APP_ID"
           forge install list --environment development --json
           forge environments list --json
-      - name: Install existing app into authorized Jira and Confluence only
+      - name: Verify existing installations before considering another install
         working-directory: forge
         env:
           FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
           FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
         run: |
-          set -u
-          result=0
-          for product in jira confluence; do
-            forge install --site "$PILOT_SITE" --product "$product" --environment development --major-version 2 --non-interactive --confirm-scopes || result=1
-          done
-          forge install list --environment development --json || result=1
-          forge environments list --json || result=1
-          exit "$result"
+          set -eu
+          forge install list --environment development --json > "$RUNNER_TEMP/pilot-installations.json"
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          rows=json.loads((Path(os.environ["RUNNER_TEMP"])/"pilot-installations.json").read_text())
+          expected={"jira":"8f98ed86-3c40-4fc3-b7b9-6797ffd7091b","confluence":"e337ea16-715a-4c96-ba02-7c7b605cb282"}
+          for product, installation in expected.items():
+              matches=[r for r in rows if r.get("id")==installation and str(r.get("product","")).lower()==product and r.get("site")==os.environ["PILOT_SITE"] and r.get("environment")=="development" and str(r.get("majorVersion","")).split()[0]=="2" and r.get("status")=="Up-to-date"]
+              assert len(matches)==1, (product,"expected up-to-date installation not verified")
+              print("PASS:",product,"existing approved development installation is up to date")
+          PY
+      - name: Verify public identity-provider discovery (no credentials)
+        run: |
+          set -eu
+          python - <<'PY'
+          import json, urllib.request
+          issuer="https://dev-l1av4rkf73xbww6t.us.auth0.com/"
+          with urllib.request.urlopen(issuer+".well-known/openid-configuration",timeout=15) as response:
+              doc=json.load(response)
+          assert doc["issuer"]==issuer
+          assert doc["jwks_uri"].startswith(issuer)
+          with urllib.request.urlopen(doc["jwks_uri"],timeout=15) as response:
+              keys=json.load(response)["keys"]
+          assert any(k.get("kty")=="RSA" and k.get("kid") for k in keys)
+          print("PASS: Auth0 issuer and public signing keys; no authenticated user token tested")
+          PY
       - name: Record scope
         run: |
           printf 'Development major version 2, authorized site %s only. No production deployment or sharing enabled.\n' "$PILOT_SITE" >> "$GITHUB_STEP_SUMMARY"
