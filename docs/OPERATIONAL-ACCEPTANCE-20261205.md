@@ -22,3 +22,9 @@ Real fraud efficacy: public IEEE-CIS has real transaction provenance but hidden 
 External audit: OSTIF (https://ostif.org/get-an-audit/) offers independent review coordination and may assist with sponsorship for eligible open-source work, but acceptance and full funding are not guaranteed. OpenSSF guidance: https://security-assessments.openssf.org/getting-started/. No external engagement or funding committed. Independent review handoff already prepared.
 
 Commercial promotion remains HOLD pending genuine live identities, published-page persistence, representative efficacy data, independent audit, and sustained hosting/operational acceptance. No paid services, production changes, or contest replacement.
+
+## Published Confluence acceptance — 2026-12-05 UTC
+
+Published Confluence acceptance PASS (single live investigator): page 1638402, version 1, current status, published 2026-12-05T21:40:25.021Z. Independent Confluence API read confirms stored Forge development macro and exact receipt case/digest. Published-view screenshot green original bytes match at 21:41:26.916816Z; Railway POST report-verify HTTP 200, 558 ms at 21:41:26.799364313Z. Neon read-only recomputation confirms unchanged 403-byte payload, digest match; custody events case.created=1, evidence.preserved=1, evidence.verified=5, one distinct actor. Publication and persisted receipt verified; separate second investigator, signed unmapped live user, genuine Auth0, real fraud efficacy and independent audit remain open. No release or deployment changes.
+
+Page: https://taleem1120.atlassian.net/wiki/x/AgAZ. This supersedes the earlier publication blocker above; only the development pilot was tested.
