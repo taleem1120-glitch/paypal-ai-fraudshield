@@ -2,7 +2,7 @@ name: Offline risk evaluation acceptance
 on:
   push:
     branches: [research/fex-risk-validation-20261205]
-    paths: ['risk_evaluation.py','test_risk_evaluation.py','.github/workflows/risk-evaluation-acceptance.yml']
+    paths: ['risk_evaluation.py','test_risk_evaluation.py','risk_intelligence.py','test_risk_rule_boundary.py','.github/workflows/risk-evaluation-acceptance.yml']
 permissions:
   contents: read
 jobs:
@@ -16,6 +16,6 @@ jobs:
       - name: Execute benchmark validation tests
         run: |
           python3 --version
-          python3 -m unittest -v test_risk_evaluation
-          python3 -m py_compile risk_evaluation.py
+          python3 -m unittest -v test_risk_evaluation test_risk_rule_boundary
+          python3 -m py_compile risk_evaluation.py risk_intelligence.py
           printf 'Synthetic metric correctness and leakage controls only. No real fraud accuracy, production deployment, or external data access.\n' >> "$GITHUB_STEP_SUMMARY"
