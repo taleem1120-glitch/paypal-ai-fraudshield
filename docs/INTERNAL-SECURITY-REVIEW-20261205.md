@@ -10,7 +10,7 @@ Scope: research candidate, not the deployed pilot. Tested revision: e5827b058c31
 ## Verification
 Previous research baseline: 237 Python tests passed at https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47566485920.
 New full regression: https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47566993258 — SUCCESS: 230 existing/integration plus 12 risk tests (242 total), including all five new test methods; pip check passed.
-Isolated image/dependency scan started at https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47567121566 (scan revision 6e7b628cb02a01aa3766e7ac5c5a55062fc00469; same application code; workflow and documentation additions only).
+Isolated image/dependency scan SUCCESS at https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47567121566 (scan revision 6e7b628cb02a01aa3766e7ac5c5a55062fc00469; same application code; workflow and documentation additions only). Python dependency audit found no known vulnerabilities; Forge 19/19 tests passed and npm high-severity gate passed; Trivy HIGH/CRITICAL gate passed. Local image ID sha256:0409edd85730779c8c7e52258e7b4e0704d48107e1af36fe43cf5fa628abd675; configured user 65532:65532. Evidence artifact 15951654931, archive SHA-256 6e25833865b9e91756052d67c6bf6b45f71c90891d1c34584689ce83209615fa, expires under the 7-day retention setting. Node 20 action deprecation warning remains. No assertion of absence of unknown vulnerabilities or independent review.
 No new production exposure, database writes, paid upgrade, or release replacement.
 
 ## Remaining assessment boundaries
