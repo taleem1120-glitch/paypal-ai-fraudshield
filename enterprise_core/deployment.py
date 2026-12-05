@@ -52,5 +52,18 @@ def validate_runtime_database(engine):
             SELECT pg_catalog.has_table_privilege('public.investigation_cases', 'DELETE')
         """)):
             raise RuntimeError("Runtime case deletion must be prohibited.")
-        # The API expects the final assignment migration as well as the four base migrations.
+        # A database missing migration 006 must never be accepted by a hosted API.
+        # Check validation and semantics, not merely the constraint name.
+        digest_protected = connection.scalar(text("""
+            SELECT EXISTS (
+                SELECT FROM pg_catalog.pg_constraint
+                WHERE conrelid = 'public.case_evidence'::regclass
+                  AND conname = 'case_evidence_payload_sha256'
+                  AND contype = 'c' AND convalidated
+                  AND pg_catalog.pg_get_expr(conbin, conrelid) = :expected
+            )
+        """), {"expected": "((digest)::text = encode(sha256(payload), 'hex'::text))"})
+        if not digest_protected:
+            raise RuntimeError("Required validated SHA-256 evidence constraint is unavailable.")
+        # Check assignment schema as well as required security migrations.
         connection.execute(text("SELECT assigned_subject FROM investigation_cases LIMIT 0"))
