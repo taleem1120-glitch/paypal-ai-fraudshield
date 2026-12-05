@@ -451,10 +451,86 @@ class PostgreSQLRLSTests(unittest.TestCase):
             fresh.dispose()
 
 
+    def test_signed_http_bounded_workload_on_postgres(self):
+        import json
+        import math
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+        import jwt
+        from auth0_api_python import ApiClient
+        from cryptography.hazmat.primitives.asymmetric import rsa
+        from fastapi.testclient import TestClient
+        from enterprise_core.api import create_hosted_app
+        from audit_reporting import create_audit_report, export_audit_json
+
+        issuer = "https://offline-pilot.invalid/"
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key()))
+        jwk.update(kid="offline-test", alg="RS256", use="sig")
+
+        async def discovery(url):
+            if url == issuer + ".well-known/openid-configuration":
+                return {"issuer": issuer, "jwks_uri": issuer + "keys"}
+            if url == issuer + "keys":
+                return {"keys": [jwk]}
+            raise AssertionError("Unexpected network lookup")
+
+        def offline_client(options):
+            options.custom_fetch = discovery
+            return ApiClient(options)
+
+        now = int(time.time())
+        claims = dict(iss=issuer, aud="offline-api", sub=self.subject,
+                      org_id="org_test", iat=now, exp=now+300)
+        headers = {"Authorization": "Bearer " + jwt.encode(
+            claims, key, algorithm="RS256", headers={"kid":"offline-test"})}
+        env = {
+            "FRAUDSHIELD_AUTH0_DOMAIN":"offline-pilot.invalid",
+            "FRAUDSHIELD_AUTH0_API_AUDIENCE":"offline-api",
+            "FRAUDSHIELD_AUTH0_ORGANIZATION":"org_test",
+            "FRAUDSHIELD_OIDC_ISSUER":issuer,
+            "FRAUDSHIELD_DEFAULT_TENANT_ID":self.tenant_a,
+            "FRAUDSHIELD_DATABASE_URL":APP_URL.replace("postgresql://","postgresql+psycopg://",1),
+        }
+        with patch.dict(os.environ,env), patch("enterprise_core.api.ApiClient",side_effect=offline_client):
+            with TestClient(create_hosted_app()) as client:
+                result = client.post("/cases",headers=headers,json={"title":"Synthetic HTTP workload"})
+                self.assertEqual(result.status_code,201,result.text)
+                case_id = result.json()["case_id"]
+                path = "/cases/"+case_id+"/evidence"
+                raw = export_audit_json(create_audit_report({},0,False,0,"low","review",[])).encode()
+                result = client.post(path,headers=headers,content=raw)
+                self.assertEqual(result.status_code,200,result.text)
+                url = path+"/"+result.json()["sha256"]
+                self.assertEqual(client.get(url,headers=headers).content,raw)
+                def read(_):
+                    start = time.perf_counter()
+                    result = client.get(url,headers=headers)
+                    ms = (time.perf_counter()-start)*1000
+                    return result.status_code, result.content==raw, ms
+                start = time.perf_counter()
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    results = list(pool.map(read,range(120)))
+                elapsed = time.perf_counter()-start
+                self.assertTrue(all(status==200 and match for status,match,_ in results))
+                self.assertEqual(client.get(url).status_code,401)
+                durations = sorted(t for _,_,t in results)
+                print("FRAUDSHIELD_SIGNED_HTTP "+json.dumps({
+                    "requests":len(results),"workers":4,"errors":0,
+                    "elapsed_seconds":round(elapsed,6),"requests_per_second":round(len(results)/elapsed,3),
+                    "p50_ms":round(durations[math.ceil(.5*len(durations))-1],3),
+                    "p95_ms":round(durations[math.ceil(.95*len(durations))-1],3),
+                    "max_ms":round(durations[-1],3),
+                    "scope":"ASGI TestClient, real restricted PostgreSQL, local RSA JWT and mocked discovery; not network, live Auth0 or SLA"
+                },sort_keys=True),flush=True)
+
     def test_disposable_backup_restore_preserves_evidence_and_rls(self):
         import shutil
         import subprocess
         import tempfile
+        import json
+        from time import perf_counter
         from psycopg import sql
         from psycopg.conninfo import conninfo_to_dict, make_conninfo
         from sqlalchemy.engine import make_url
@@ -484,9 +560,12 @@ class PostgreSQLRLSTests(unittest.TestCase):
             env = dict(os.environ, PGPASSWORD=admin.get("password", ""))
             source = make_conninfo(**{k:v for k,v in admin.items() if k != "password"})
             destination = make_conninfo(source, dbname=database)
+            backup_start = perf_counter()
             with open(archive, "wb") as stream:
                 subprocess.run(["pg_dump", "--format=custom", "--dbname", source],
                                env=env, check=True, timeout=60, stdout=stream, stderr=subprocess.PIPE)
+            backup_seconds = perf_counter() - backup_start
+            restore_start = perf_counter()
             with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
                 conn.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
             restored = None
@@ -514,6 +593,7 @@ class PostgreSQLRLSTests(unittest.TestCase):
                         session.execute(text("SELECT set_config('app.tenant_id', :tenant, true)"),
                                         {"tenant":self.tenant_a})
                         session.execute(text("DELETE FROM case_evidence"))
+                print("FRAUDSHIELD_RESTORE "+json.dumps({"backup_seconds":round(backup_seconds,6),"restore_and_verify_seconds":round(perf_counter()-restore_start,6),"archive_bytes":Path(archive).stat().st_size,"verified_receipts":1,"scope":"disposable synthetic database; not production RPO/RTO"},sort_keys=True),flush=True)
             finally:
                 if restored is not None:
                     restored.dispose()
