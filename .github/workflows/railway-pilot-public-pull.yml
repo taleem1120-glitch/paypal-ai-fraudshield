@@ -1,0 +1,25 @@
+name: Verify anonymous Railway pilot image pull
+on:
+  push:
+    branches: [deployment/railway-pilot-image-20261205]
+    paths: ['.github/workflows/railway-pilot-public-pull.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      IMAGE: ghcr.io/taleem1120-glitch/paypal-ai-fraudshield@sha256:21b756916db5e8ed91769d2bf1ddc8d3c8fa99ddab2d62fc86257e1797b51b28
+      CANDIDATE_SHA: 14490acd3dffb258abf695e397bd244ec3c441cf
+    steps:
+      - name: Pull exact image without any registry credentials
+        run: |
+          set -eu
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
+          printf '{"auths":{}}\n' > "$DOCKER_CONFIG/config.json"
+          docker pull "$IMAGE"
+          test "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE")" = "$CANDIDATE_SHA"
+          test "$(docker run --rm --entrypoint id "$IMAGE" -u)" = 65532
+          printf 'Anonymous pull verified for %s\n' "$IMAGE" >> "$GITHUB_STEP_SUMMARY"
