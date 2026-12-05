@@ -1,0 +1,132 @@
+name: Research container runtime and security acceptance
+on:
+  push:
+    branches: [research/fex-risk-validation-20261205]
+    paths: ['.github/workflows/research-runtime-acceptance.yml']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: fraudshield_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres -d fraudshield_test"
+          --health-interval 10s --health-timeout 5s --health-retries 5
+    env:
+      FRAUDSHIELD_DATABASE_URL: postgresql+psycopg://fraudshield_app:fraudshield_test_password@127.0.0.1:5432/fraudshield_test
+      FRAUDSHIELD_AUTH0_DOMAIN: pilot.invalid
+      FRAUDSHIELD_AUTH0_API_AUDIENCE: pilot-api
+      FRAUDSHIELD_AUTH0_ORGANIZATION: org_test
+      FRAUDSHIELD_OIDC_ISSUER: https://pilot.invalid/
+      FRAUDSHIELD_DEFAULT_TENANT_ID: 00000000-0000-4000-8000-000000000001
+      FRAUDSHIELD_FORGE_APP_ID: synthetic-app
+      FRAUDSHIELD_FORGE_INSTALLATION_ID: synthetic-jira-install
+      FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID: synthetic-confluence-install
+      FRAUDSHIELD_FORGE_ENVIRONMENT_ID: synthetic-environment
+      FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS: '{"synthetic-account":"synthetic-actor"}'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Provision disposable database only
+        env:
+          PG_SERVICE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -eu
+          psql_ci() { docker exec -i "$PG_SERVICE_CONTAINER" psql -X -v ON_ERROR_STOP=1 -U postgres -d fraudshield_test "$@"; }
+          psql_ci <<'SQL'
+          CREATE ROLE fraudshield_app LOGIN PASSWORD 'fraudshield_test_password' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS;
+          SQL
+          for migration in enterprise_core/migrations/*.sql; do psql_ci < "$migration"; done
+          psql_ci <<'SQL'
+          GRANT CONNECT ON DATABASE fraudshield_test TO fraudshield_app;
+          GRANT USAGE ON SCHEMA public TO fraudshield_app;
+          GRANT SELECT, INSERT, UPDATE ON investigation_cases TO fraudshield_app;
+          REVOKE DELETE ON investigation_cases FROM fraudshield_app;
+          REVOKE UPDATE, DELETE ON audit_events FROM fraudshield_app;
+          GRANT SELECT, INSERT ON case_evidence, transaction_receipts, audit_events TO fraudshield_app;
+          GRANT SELECT ON tenant_memberships TO fraudshield_app;
+          SQL
+      - name: Build and identify candidate image
+        run: |
+          mkdir -p runtime-evidence
+          docker build -f deploy/evidence.Dockerfile -t fraudshield-research .
+          docker image inspect fraudshield-research --format '{{.Id}} {{.Config.User}}' | tee runtime-evidence/image-identity.txt
+          git rev-parse HEAD > runtime-evidence/revision.txt
+      - name: Exercise packaged API with restricted runtime and disposable database
+        env:
+          PG_SERVICE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          container=$(docker run -d --network host --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL --security-opt no-new-privileges -e PORT=8731 \
+            -e FRAUDSHIELD_DATABASE_URL -e FRAUDSHIELD_AUTH0_DOMAIN -e FRAUDSHIELD_AUTH0_API_AUDIENCE -e FRAUDSHIELD_AUTH0_ORGANIZATION -e FRAUDSHIELD_OIDC_ISSUER -e FRAUDSHIELD_DEFAULT_TENANT_ID \
+            -e FRAUDSHIELD_FORGE_APP_ID -e FRAUDSHIELD_FORGE_INSTALLATION_ID -e FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID -e FRAUDSHIELD_FORGE_ENVIRONMENT_ID -e FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS fraudshield-research)
+          trap 'docker logs "$container" > runtime-evidence/container.log 2>&1; docker rm -f "$container" >/dev/null' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8731/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          test "$(docker exec "$container" id -u)" = 65532
+          test "$(docker inspect --format='{{.HostConfig.ReadonlyRootfs}}' "$container")" = true
+          docker exec "$container" python -c 'import importlib.util; assert all(importlib.util.find_spec(p) is None for p in ("pip","setuptools","wheel","ensurepip")); import auth0_api_python, fastapi, uvicorn, sqlalchemy, psycopg, jwt'
+          curl -fsS --max-time 5 http://127.0.0.1:8731/openapi.json > runtime-evidence/openapi.json
+          python3 scripts/check_forge_remote_contract.py < runtime-evidence/openapi.json
+          python3 - <<'PY' | tee runtime-evidence/http-checks.txt
+          import http.client, json
+          case = "00000000-0000-4000-8000-000000000002"
+          receipt = f"/forge/cases/{case}/receipts/" + "0"*64
+          checks = [
+              ("GET","/healthz",[],200),
+              ("GET","/cases",[],401),
+              ("POST","/forge/cases/pilot",[],401),
+              ("GET",f"/forge/cases/{case}/receipts",[],401),
+              ("POST",receipt+"/verify",[],401),
+              ("POST",receipt+"/report-verify",[],401),
+              ("POST",receipt+"/verify",[("Authorization","Bearer malformed")],401),
+              ("GET","/cases",[("Authorization","Bearer one"),("Authorization","Bearer two")],400),
+              ("POST","/forge/cases/pilot",[("Content-Length","1048577")],413),
+          ]
+          for method,path,headers,expected in checks:
+              connection = http.client.HTTPConnection("127.0.0.1",8731,timeout=5)
+              try:
+                  connection.putrequest(method,path)
+                  for key,value in headers: connection.putheader(key,value)
+                  connection.endheaders()
+                  response = connection.getresponse()
+                  body = response.read()
+                  assert response.status == expected, (method,path,response.status,expected)
+                  assert response.getheader("Cache-Control") == "no-store"
+                  assert response.getheader("X-Content-Type-Options") == "nosniff"
+                  if path == "/healthz": assert json.loads(body)=={"status":"ok"}
+                  print(method,path,expected,"PASS")
+              finally: connection.close()
+          PY
+          test "$(docker exec "$PG_SERVICE_CONTAINER" psql -X -At -U postgres -d fraudshield_test -c "SELECT (SELECT count(*) FROM investigation_cases)+(SELECT count(*) FROM case_evidence)+(SELECT count(*) FROM audit_events)+(SELECT count(*) FROM transaction_receipts)")" = 0
+          echo "No case, evidence, receipt or audit side effects from rejected requests." | tee -a runtime-evidence/http-checks.txt
+      - name: Scan the same locally executed image
+        if: success() || failure()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: fraudshield-research
+          format: json
+          output: runtime-evidence/trivy.json
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+          vuln-type: 'os,library'
+      - name: Retain runtime acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: research-runtime-evidence
+          path: runtime-evidence/
+          retention-days: 14
+          if-no-files-found: error
