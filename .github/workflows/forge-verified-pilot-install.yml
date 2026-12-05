@@ -1,0 +1,68 @@
+name: Install approved Forge development pilot on authorized site
+on:
+  push:
+    branches: [deployment/railway-pilot-image-20261205]
+    paths: ['.github/workflows/forge-verified-pilot-install.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: forge-development-pilot
+  cancel-in-progress: false
+jobs:
+  install:
+    environment: forge-pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CANDIDATE_SHA: 14490acd3dffb258abf695e397bd244ec3c441cf
+      FRAUDSHIELD_FORGE_APP_ID: ari:cloud:ecosystem::app/1e1362f3-803b-4f7b-bc12-b1807df60a75
+      FRAUDSHIELD_FORGE_REMOTE_URL: https://resplendent-energy-production-e0d97557.up.railway.app
+      PILOT_SITE: taleem1120.atlassian.net
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: 14490acd3dffb258abf695e397bd244ec3c441cf
+          persist-credentials: false
+      - name: Verify approved source and successful development deployment
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIGURED_APP: ${{ vars.FRAUDSHIELD_FORGE_APP_ID }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          test "$CONFIGURED_APP" = "$FRAUDSHIELD_FORGE_APP_ID"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47558239506" --jq '.conclusion')" = success
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/47558239506" --jq '.head_sha')" = 3402bea3a1ef7d136c39df6e720fe5e9ec977dd8
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: npm install --global @forge/cli@16.0.0
+      - run: forge settings set usage-analytics false
+      - name: Install development version 2 on authorized Jira site
+        working-directory: forge
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        run: |
+          set -eu
+          forge install --site "$PILOT_SITE" --product jira --environment development --major-version 2 --confirm-scopes --non-interactive
+      - name: Install development version 2 on authorized Confluence site
+        working-directory: forge
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        run: |
+          set -eu
+          forge install --site "$PILOT_SITE" --product confluence --environment development --major-version 2 --confirm-scopes --non-interactive
+      - name: Inspect actual installations and development environments
+        if: always()
+        working-directory: forge
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        run: |
+          set -eu
+          forge install list --environment development --non-interactive
+          forge environments list --json --non-interactive
