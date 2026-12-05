@@ -8,7 +8,7 @@ Forge account bindings now reject duplicate JSON keys, duplicate audit subjects,
 ## Regression
 The new integration test exercises the real JWT decoding and authorization path using locally generated RSA signatures and a mocked signing-key service, with disposable SQLite case and custody data. The existing PostgreSQL suite separately checks database isolation. Test cases include two authorized distinct investigators, same retained original, Confluence verification by the second investigator, signed unmapped account denial, signed viewer denial and malformed mapping rejection. The audit trail must record three verification events from exactly two distinct actors and the original digest must match.
 
-Workflow: https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47566485920
+Workflow: https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47566485920 — SUCCESS. 225 existing/integration tests including the new distinct-investigator test, plus 12 risk tests passed (237 total); no skips reported; pip check passed.
 
 ## Live acceptance still required
 1. Keep the validated current pilot unchanged unless a reviewed deployment candidate is explicitly promoted.
