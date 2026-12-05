@@ -1,8 +1,8 @@
-name: Risk candidate isolated full Python regression
+name: Risk and identity candidate isolated full Python regression
 on:
   push:
     branches: [research/fex-risk-validation-20261205]
-    paths: ['.github/workflows/risk-candidate-regression.yml']
+    paths: ['.github/workflows/risk-candidate-regression.yml','enterprise_core/forge_remote.py','tests/test_enterprise_api.py','risk_intelligence.py','risk_evaluation.py','test_risk_evaluation.py','test_risk_rule_boundary.py']
 permissions:
   contents: read
 jobs:
@@ -43,7 +43,7 @@ jobs:
           done
           echo "$RUNNER_TEMP/pg16-bin" >> "$GITHUB_PATH"
           echo "PG_SERVICE_CONTAINER=$PG_SERVICE_CONTAINER" >> "$GITHUB_ENV"
-      - name: Run existing Python suite and new risk tests
+      - name: Run existing Python suite including signed identity scenarios and new risk tests
         run: |
           set -o pipefail
           python -m unittest discover -s tests -v 2>&1 | tee "$RUNNER_TEMP/regression.log"
