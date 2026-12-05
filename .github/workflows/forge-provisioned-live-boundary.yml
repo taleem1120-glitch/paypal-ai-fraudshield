@@ -1,0 +1,41 @@
+name: Verify provisioned Forge pilot fail-closed boundary
+on:
+  push:
+    branches: [deployment/railway-pilot-image-20261205]
+    paths: ['.github/workflows/forge-provisioned-live-boundary.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE: https://resplendent-energy-production-e0d97557.up.railway.app
+    steps:
+      - name: Verify provisioned endpoints reject unsigned or malformed requests
+        run: |
+          python - <<'PY'
+          import json, os, ssl, urllib.request, urllib.error
+          base=os.environ["BASE"]
+          ctx=ssl.create_default_context()
+          case="00000000-0000-4000-8000-000000000001"
+          digest="0"*64
+          def probe(method,path,expected,token=None):
+              headers={"Accept":"application/json"}
+              if token is not None: headers["Authorization"]=token
+              req=urllib.request.Request(base+path,method=method,headers=headers)
+              try:
+                  with urllib.request.urlopen(req,context=ctx,timeout=20) as r:
+                      status,body=r.status,r.read(65536)
+              except urllib.error.HTTPError as e:
+                  status,body=e.code,e.read(65536)
+              assert status==expected,(method,path,status,expected)
+              if path=="/healthz": assert json.loads(body)=={"status":"ok"}
+              print("PASS",method,path,status,"missing" if token is None else "malformed authorization")
+          probe("GET","/healthz",200)
+          paths=[("POST","/forge/cases/pilot"),("GET",f"/forge/cases/{case}/receipts"),("POST",f"/forge/cases/{case}/receipts/{digest}/verify"),("POST",f"/forge/cases/{case}/receipts/{digest}/report-verify"),("GET","/cases")]
+          for method,path in paths:
+              probe(method,path,401)
+              probe(method,path,401,"Basic invalid")
+          print("11/11 expected statuses. No authenticated request, evidence creation or data mutation performed.")
+          PY
