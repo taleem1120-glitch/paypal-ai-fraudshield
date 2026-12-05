@@ -31,6 +31,31 @@ def report_identity(authorization: str = Header(default="")):
                            "FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID")
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate account mapping key.")
+        result[key] = value
+    return result
+
+
+def _account_bindings(raw):
+    # One external account must identify exactly one distinct audit subject.
+    # Reject the entire configuration if any entry is ambiguous or malformed.
+    bindings = json.loads(raw, object_pairs_hook=_unique_json_object)
+    if not isinstance(bindings, dict) or not bindings:
+        raise ValueError("Invalid account mapping.")
+    for account, subject in bindings.items():
+        for value in (account, subject):
+            if (not isinstance(value, str) or not value or len(value) > 128
+                    or value.strip() != value or any(ord(c) < 32 or ord(c) == 127 for c in value)):
+                raise ValueError("Invalid account mapping identity.")
+    if len(set(bindings.values())) != len(bindings):
+        raise ValueError("Account mapping must be one-to-one.")
+    return bindings
+
+
 def _verified_actor(authorization, module_key, installation_variable):
     app_id = os.getenv("FRAUDSHIELD_FORGE_APP_ID")
     installation = os.getenv(installation_variable)
@@ -60,9 +85,7 @@ def _verified_actor(authorization, module_key, installation_variable):
             or claims.get("actorAccountId") or not isinstance(account, str) or not account):
         raise HTTPException(403, "Untrusted installation or actor.")
     try:
-        bindings = json.loads(os.environ["FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS"])
-        if not isinstance(bindings, dict):
-            raise ValueError
+        bindings = _account_bindings(os.environ["FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS"])
     except (KeyError, ValueError):
         raise HTTPException(503, "Account mapping unavailable.") from None
     subject = bindings.get(account)
