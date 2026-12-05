@@ -118,7 +118,33 @@ class PostgreSQLRLSTests(unittest.TestCase):
         finally:
             owner.dispose()
 
-    def test_hosted_runtime_refuses_membership_column_writes(self):
+    def test_hosted_runtime_requires_validated_digest_constraint(self):
+        from enterprise_core.deployment import validate_runtime_database
+        # Disposable CI database only; never exercise schema tampering on Neon or production.
+        with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
+            drop = ("ALTER TABLE public.case_evidence DROP CONSTRAINT IF EXISTS "
+                    "case_evidence_payload_sha256")
+            add = ("ALTER TABLE public.case_evidence ADD CONSTRAINT "
+                   "case_evidence_payload_sha256 CHECK "
+                   "(digest = encode(sha256(payload), 'hex'))")
+            try:
+                owner.execute(drop)
+                with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                    validate_runtime_database(self.engine)
+                owner.execute(add + " NOT VALID")
+                with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                    validate_runtime_database(self.engine)
+                owner.execute(drop)
+                owner.execute("ALTER TABLE public.case_evidence ADD CONSTRAINT "
+                              "case_evidence_payload_sha256 CHECK (true)")
+                with self.assertRaisesRegex(RuntimeError, "SHA-256"):
+                    validate_runtime_database(self.engine)
+            finally:
+                owner.execute(drop)
+                owner.execute(add)
+        validate_runtime_database(self.engine)
+
+
         from enterprise_core.deployment import validate_runtime_database
         with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
             owner.execute("GRANT UPDATE(role) ON tenant_memberships TO fraudshield_app")
