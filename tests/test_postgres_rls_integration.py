@@ -81,6 +81,33 @@ class PostgreSQLRLSTests(unittest.TestCase):
                 (self.tenant_a, self.tenant_b),
             )
 
+    def test_db_rejects_evidence_digest_mismatch(self):
+        # Bypass the application service deliberately: verify database defense.
+        with psycopg.connect(APP_URL) as conn:
+            case_id = str(uuid4())
+            conn.execute("SELECT set_config('app.tenant_id', %s, true)", (self.tenant_a,))
+            conn.execute(
+                "INSERT INTO investigation_cases (id, tenant_id, title) VALUES (%s, %s, %s)",
+                (case_id, self.tenant_a, "Synthetic integrity probe"),
+            )
+            payload = b"synthetic integrity payload"
+            import hashlib
+            digest = hashlib.sha256(payload).hexdigest()
+            conn.execute(
+                "INSERT INTO case_evidence (tenant_id, case_id, digest, payload, actor_id) "
+                "VALUES (%s, %s, %s, %s, %s)",
+                (self.tenant_a, case_id, digest, payload, self.subject),
+            )
+            with self.assertRaises(psycopg.errors.CheckViolation) as failure:
+                with conn.transaction():
+                    conn.execute(
+                        "INSERT INTO case_evidence (tenant_id, case_id, digest, payload, actor_id) "
+                        "VALUES (%s, %s, %s, %s, %s)",
+                        (self.tenant_a, case_id, "0" * 64, payload, self.subject),
+                    )
+            self.assertEqual(failure.exception.diag.constraint_name, "case_evidence_payload_sha256")
+            conn.rollback()
+
     def test_hosted_runtime_accepts_restricted_role_and_refuses_owner(self):
         from enterprise_core.deployment import validate_runtime_database
         validate_runtime_database(self.engine)
