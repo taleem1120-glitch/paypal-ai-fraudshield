@@ -1,8 +1,8 @@
-name: Risk and identity candidate isolated full Python regression
+name: Risk identity and security candidate full regression
 on:
   push:
     branches: [research/fex-risk-validation-20261205]
-    paths: ['.github/workflows/risk-candidate-regression.yml','enterprise_core/forge_remote.py','tests/test_enterprise_api.py','risk_intelligence.py','risk_evaluation.py','test_risk_evaluation.py','test_risk_rule_boundary.py']
+    paths: ['.github/workflows/risk-candidate-regression.yml','enterprise_core/forge_remote.py','tests/test_enterprise_api.py','risk_intelligence.py','risk_evaluation.py','test_risk_evaluation.py','test_risk_rule_boundary.py','enterprise_core/request_limits.py','tests/test_request_limits.py','audit_reporting.py','tests/test_audit_reporting.py']
 permissions:
   contents: read
 jobs:
