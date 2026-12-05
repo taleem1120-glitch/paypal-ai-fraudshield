@@ -1,0 +1,59 @@
+name: Research candidate security and image evidence
+on:
+  push:
+    branches: [research/fex-risk-validation-20261205]
+    paths: ['.github/workflows/research-security-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - name: Audit locked Python dependencies
+        run: |
+          mkdir -p security-evidence
+          python -m pip install pip-audit
+          python -m pip_audit -r enterprise-requirements.lock --no-deps --disable-pip --format json -o security-evidence/python-audit.json
+      - name: Verify Forge contracts and locked dependencies
+        if: success() || failure()
+        working-directory: forge
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm audit --audit-level=high --json > ../security-evidence/npm-audit.json
+      - name: Build exact research image without publishing
+        if: success() || failure()
+        run: |
+          docker build -f deploy/evidence.Dockerfile -t fraudshield-research .
+          docker image inspect fraudshield-research --format '{{.Id}} {{.Config.User}}' | tee security-evidence/image-identity.txt
+          test "$(docker image inspect fraudshield-research --format '{{.Config.User}}')" = '65532:65532'
+          git rev-parse HEAD > security-evidence/revision.txt
+      - name: Scan research image for high and critical known vulnerabilities
+        if: success() || failure()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: fraudshield-research
+          format: json
+          output: security-evidence/trivy.json
+          severity: HIGH,CRITICAL
+          ignore-unfixed: false
+          exit-code: '1'
+          vuln-type: 'os,library'
+      - name: Preserve scan evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: research-security-evidence
+          path: security-evidence/
+          retention-days: 7
+          if-no-files-found: error
