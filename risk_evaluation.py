@@ -150,7 +150,8 @@ def evaluate(raw, cutoff, as_of, min_recall=0.8, min_per_class=30):
     holdout = [r for r in rows if cutoff <= r[0] <= as_of and r[1] <= as_of]
     require_classes(calibration, "calibration", min_per_class)
     require_classes(holdout, "holdout", min_per_class)
-    candidates = [metrics(calibration, t) for t in range(1, 101)]
+    thresholds = sorted({100} | {r[3] for r in calibration if r[3] is not None and r[3] > 0})
+    candidates = [metrics(calibration, t) for t in thresholds]
     eligible = [m for m in candidates if m["recall_all_including_abstentions"] >= min_recall]
     chosen = min(eligible, key=lambda m: (m["fpr_scored"], -m["recall_all_including_abstentions"], -m["threshold"])) if eligible else None
     return {"schema": "fraudshield.offline-evaluation.v1", "dataset_sha256": sha256(raw).hexdigest(),
