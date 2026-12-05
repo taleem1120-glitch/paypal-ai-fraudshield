@@ -23,7 +23,6 @@ jobs:
     env:
       FRAUDSHIELD_TEST_POSTGRES_ADMIN_URL: postgresql://postgres:postgres@localhost:5432/fraudshield_test
       FRAUDSHIELD_TEST_POSTGRES_APP_URL: postgresql://fraudshield_app:fraudshield_test_password@localhost:5432/fraudshield_test
-      PG_SERVICE_CONTAINER: ${{ job.services.postgres.id }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,6 +32,8 @@ jobs:
           python-version: '3.11'
       - run: python -m pip install -r enterprise-requirements.lock
       - name: Use isolated PostgreSQL backup clients
+        env:
+          PG_SERVICE_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/pg16-bin"
@@ -41,6 +42,7 @@ jobs:
             chmod +x "$RUNNER_TEMP/pg16-bin/$client"
           done
           echo "$RUNNER_TEMP/pg16-bin" >> "$GITHUB_PATH"
+          echo "PG_SERVICE_CONTAINER=$PG_SERVICE_CONTAINER" >> "$GITHUB_ENV"
       - name: Run existing Python suite and new risk tests
         run: |
           set -o pipefail
