@@ -1,0 +1,48 @@
+name: Bounded live pilot performance and response protection
+on:
+  push:
+    branches: [deployment/railway-pilot-image-20261205]
+    paths: ['.github/workflows/railway-bounded-live-performance.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE: https://resplendent-energy-production-e0d97557.up.railway.app
+    steps:
+      - name: Measure limited read-only requests and verify protective headers
+        run: |
+          python - <<'PY'
+          import concurrent.futures, json, os, ssl, statistics, time, urllib.error, urllib.request
+          base=os.environ["BASE"]
+          ctx=ssl.create_default_context()
+          def probe(path, expected):
+              req=urllib.request.Request(base+path, headers={"Accept":"application/json"})
+              start=time.perf_counter()
+              try:
+                  with urllib.request.urlopen(req,context=ctx,timeout=15) as resp:
+                      status, headers, body=resp.status,resp.headers,resp.read(1048576)
+              except urllib.error.HTTPError as exc:
+                  status, headers, body=exc.code,exc.headers,exc.read(1048576)
+              elapsed=round((time.perf_counter()-start)*1000,2)
+              assert status==expected,(path,status)
+              assert "no-store" in headers.get("Cache-Control","")
+              assert headers.get("X-Content-Type-Options")=="nosniff"
+              if path=="/healthz": assert json.loads(body)=={"status":"ok"}
+              return elapsed
+          results={}
+          for path, expected in [("/healthz",200),("/cases",401)]:
+              probe(path,expected)
+              sequential=[probe(path,expected) for _ in range(8)]
+              with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                  parallel=list(pool.map(lambda _:probe(path,expected),range(8)))
+              for mode,vals in [("sequential",sequential),("concurrency_4",parallel)]:
+                  results[path+" "+mode]={"requests":len(vals),"passed":len(vals),"median_ms":round(statistics.median(vals),2),"max_ms":max(vals)}
+          result={"scope":"32 bounded unauthenticated read-only requests plus two warmups; client-observed HTTPS latency; not an authenticated database throughput benchmark","results":results}
+          print(json.dumps(result,indent=2))
+          with open(os.environ["GITHUB_STEP_SUMMARY"],"a") as f:
+              f.write("Bounded live smoke measurement (not a scalability claim)\n\n")
+              f.write("```json\n"+json.dumps(result,indent=2)+"\n```\n")
+          PY
