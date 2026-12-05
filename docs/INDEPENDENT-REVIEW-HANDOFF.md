@@ -1,0 +1,28 @@
+# FraudShield Enterprise X — evidence handoff for independent reviewer
+
+Decision: HOLD commercial GA and contest replacement. The validated development pilot remains running on approved source 14490acd3dffb258abf695e397bd244ec3c441cf; no research code has been deployed. Candidate application code tested at e5827b058c310c6d26ef792a6761e015602e9a96. Later commits add workflows and documentation.
+
+## Verified, reproducible engineering evidence
+- Research regression: https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47566993258 — 230 Python integration/regression + 12 risk tests, all passed; pip check passed; isolated PostgreSQL.
+- Research security scan: https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47567121566 — Python locked dependency audit, 19 Forge tests, npm high-severity gate, Trivy HIGH/CRITICAL gate, non-root image configuration. See INTERNAL-SECURITY-REVIEW-20261205.md for image and evidence digests. Scanner coverage and database versions are time-bound.
+- Research container runtime acceptance: https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47567510241 — started; do not infer a passing result without reading the completed job.
+- Deployed pilot (different image): live Jira case creation, receipt linkage and reload/reverification, and Confluence editor macro verification of same 403-byte synthetic original. See FEX-1: https://taleem1120.atlassian.net/browse/FEX-1. One distinct live investigator only. Confluence meeting-notes page not returned by exact title search; publication/persistence not established.
+- Do not add Python and Forge test counts to infer a quality score or percentage of release readiness.
+
+## Independent review scope and acceptance evidence
+An external reviewer must work on a disposable environment and synthetic data with written authorization; do not target the live service without separate explicit authorization. No secrets, personal records or production database dumps should be shared.
+
+| Area | Reviewer evidence required |
+| --- | --- |
+| Identity and access | Genuine organization-scoped Auth0 user token accepted; wrong audience/org, expired token, signed unmapped identity and revoked membership denied; actual second Atlassian investigator has separate audit identity. |
+| Tenant isolation | Cross-tenant identifiers cannot disclose or mutate records; restricted SQL role, RLS and append-only grants checked; state the threat model and one-organization-per-deployment limitation. |
+| Evidence custody | Compare original bytes/digests, concurrent retry/conflict handling, audit attribution, backup/restore and corruption detection; no claim that a digest establishes provenance. |
+| HTTP and container | Check server and reverse-proxy parsing separately from ASGI defenses; resource budgets, non-root operation, secrets, dependency provenance and container scan of the actual promoted digest. |
+| Operational readiness | Authenticated latency and error distribution under a declared workload; restore exercise with measured RPO/RTO; quota, retention, logging, alerting and incident-response review. |
+| Fraud efficacy | Authorized representative chronological holdout with verified provenance, contemporaneous inputs and matured labels; pre-registered thresholds, coverage, precision/recall/FPR/AP and uncertainty; no extrapolation from synthetic tests. |
+| Product usability | Actual published Confluence report persists on reload, two investigator workflows, accessibility and responsive layout; validate reviewer onboarding independently. |
+
+Review report must record reviewer independence, scope, exact code/image revision, environment, reproduction evidence, severity, remediation, retest results and residual risks. A scanner pass is not independent assurance. Unresolved critical/high security findings block promotion; lower findings require documented disposition. No overall score is assigned in the absence of real-world fraud evidence, external review and live acceptance. Do not contact third parties or share access as part of this document.
+
+## Practical promotion boundary
+Freeze the research candidate for review after all applicable automated gates pass. No merge/deploy into the working pilot or replacement of contest submission merely because this document exists. Trial hosting is not sustained production funding. A real second identity, genuine Auth0 session, published Confluence page, compatible authorized data, and an independent reviewer are still required.
