@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 20
     env:
       CANDIDATE_SHA: 14490acd3dffb258abf695e397bd244ec3c441cf
-      IMAGE: ghcr.io/taleem1120-glitch/fraudshield-evidence-pilot
+      IMAGE: ghcr.io/taleem1120-glitch/paypal-ai-fraudshield
     steps:
       - name: Check out immutable approved candidate
         uses: actions/checkout@v7
@@ -39,13 +39,14 @@ jobs:
           docker build -f deploy/evidence.Dockerfile \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$CANDIDATE_SHA" \
-            --tag "$IMAGE:sha-$CANDIDATE_SHA" .
-          test "$(docker run --rm --entrypoint id "$IMAGE:sha-$CANDIDATE_SHA" -u)" = 65532
-          test "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:sha-$CANDIDATE_SHA")" = "$CANDIDATE_SHA"
+            --tag "$IMAGE:evidence-pilot-$CANDIDATE_SHA" .
+          test "$(docker run --rm --entrypoint id "$IMAGE:evidence-pilot-$CANDIDATE_SHA" -u)" = 65532
+          test "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE:evidence-pilot-$CANDIDATE_SHA")" = "$CANDIDATE_SHA"
       - name: Scan exact image that will be published
+        id: scan
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
-          image-ref: ghcr.io/taleem1120-glitch/fraudshield-evidence-pilot:sha-14490acd3dffb258abf695e397bd244ec3c441cf
+          image-ref: ghcr.io/taleem1120-glitch/paypal-ai-fraudshield:evidence-pilot-14490acd3dffb258abf695e397bd244ec3c441cf
           format: json
           output: railway-pilot-trivy.json
           severity: HIGH,CRITICAL
@@ -53,16 +54,33 @@ jobs:
           exit-code: '1'
           vuln-type: os,library
       - name: Publish only after passing scan
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT
-          docker push "$IMAGE:sha-$CANDIDATE_SHA"
-          docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:sha-$CANDIDATE_SHA" > pilot-image-digest.txt
-          grep -E '^ghcr.io/taleem1120-glitch/fraudshield-evidence-pilot@sha256:[a-f0-9]{64}$' pilot-image-digest.txt
+          docker push "$IMAGE:evidence-pilot-$CANDIDATE_SHA"
+          docker inspect --format='{{range .RepoDigests}}{{println .}}{{end}}' "$IMAGE:evidence-pilot-$CANDIDATE_SHA" > pilot-image-digest.txt
+          grep -E '^ghcr.io/taleem1120-glitch/paypal-ai-fraudshield@sha256:[a-f0-9]{64}$' pilot-image-digest.txt
           cat pilot-image-digest.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Preserve scanned image if registry refuses publication
+        if: failure() && steps.scan.outcome == 'success' && steps.publish.outcome == 'failure'
+        run: |
+          set -eu
+          docker save "$IMAGE:evidence-pilot-$CANDIDATE_SHA" | gzip -1 > evidence-pilot-image.tar.gz
+          sha256sum evidence-pilot-image.tar.gz > evidence-pilot-image.tar.gz.sha256
+      - name: Retain image archive on registry failure
+        if: failure() && steps.scan.outcome == 'success' && steps.publish.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: scanned-evidence-pilot-image-fallback
+          path: |
+            evidence-pilot-image.tar.gz
+            evidence-pilot-image.tar.gz.sha256
+          retention-days: 1
+          if-no-files-found: error
       - name: Retain scan and immutable image reference
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
