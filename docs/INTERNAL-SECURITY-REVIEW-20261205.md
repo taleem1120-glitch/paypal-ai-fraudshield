@@ -1,6 +1,6 @@
 # Internal security review — request and evidence boundary
 
-Scope: research candidate, not the deployed pilot. Tested revision pending: e5827b058c310c6d26ef792a6761e015602e9a96.
+Scope: research candidate, not the deployed pilot. Tested revision: e5827b058c310c6d26ef792a6761e015602e9a96.
 
 ## Findings and changes
 - ASGI request boundary: reject duplicate Authorization headers, duplicate Transfer-Encoding headers and simultaneous Content-Length/Transfer-Encoding; reject body overrun against declared length immediately. This is defense in depth, not a claim of wire-level request-smuggling resistance. Railway ingress and HTTP server framing still need separate validation.
@@ -9,7 +9,8 @@ Scope: research candidate, not the deployed pilot. Tested revision pending: e582
 
 ## Verification
 Previous research baseline: 237 Python tests passed at https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47566485920.
-New full regression: https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47566993258.
+New full regression: https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47566993258 — SUCCESS: 230 existing/integration plus 12 risk tests (242 total), including all five new test methods; pip check passed.
+Isolated image/dependency scan started at https://github.com/taleem1120-glitch/paypal-ai-fraudshield/actions/runs/47567121566 (scan revision 6e7b628cb02a01aa3766e7ac5c5a55062fc00469; same application code; workflow and documentation additions only).
 No new production exposure, database writes, paid upgrade, or release replacement.
 
 ## Remaining assessment boundaries
