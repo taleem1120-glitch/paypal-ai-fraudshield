@@ -1,0 +1,59 @@
+name: Deploy verified Forge development pilot
+on:
+  push:
+    branches: [deployment/railway-pilot-image-20261205]
+    paths: ['.github/workflows/forge-verified-development-pilot.yml']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: forge-development-pilot
+  cancel-in-progress: false
+jobs:
+  deploy:
+    environment: forge-pilot
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CANDIDATE_SHA: 14490acd3dffb258abf695e397bd244ec3c441cf
+      FRAUDSHIELD_FORGE_APP_ID: ari:cloud:ecosystem::app/1e1362f3-803b-4f7b-bc12-b1807df60a75
+      FRAUDSHIELD_FORGE_REMOTE_URL: https://resplendent-energy-production-e0d97557.up.railway.app
+    steps:
+      - name: Check out exact approved source
+        uses: actions/checkout@v7
+        with:
+          ref: 14490acd3dffb258abf695e397bd244ec3c441cf
+          persist-credentials: false
+      - name: Check protected deployment configuration
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+          CONFIGURED_APP: ${{ vars.FRAUDSHIELD_FORGE_APP_ID }}
+        run: |
+          set -eu
+          : "${FORGE_EMAIL:?Missing protected FORGE_EMAIL}"
+          : "${FORGE_API_TOKEN:?Missing protected FORGE_API_TOKEN}"
+          test -z "$CONFIGURED_APP" || test "$CONFIGURED_APP" = "$FRAUDSHIELD_FORGE_APP_ID"
+          echo "Protected credential presence and app consistency verified."
+      - name: Require successful exact-revision security gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/tests.yml/runs" -f head_sha="$CANDIDATE_SHA" -f event=push -f status=success --jq '.workflow_runs[] | select(.conclusion == "success" and .head_branch == "enterprise/neon-integrity-validation-20261205") | .head_sha' | grep -Fx "$CANDIDATE_SHA"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install pinned Forge CLI
+        run: npm install --global @forge/cli@16.0.0
+      - run: forge settings set usage-analytics false
+      - name: Deploy existing registered app to development only
+        env:
+          FORGE_EMAIL: ${{ secrets.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+        run: bash scripts/forge-pilot-deploy.sh
+      - name: Record deployment scope
+        run: |
+          printf 'Development deployment only: %s\nApproved revision: %s\nNo installation or production deployment performed.\n' "$FRAUDSHIELD_FORGE_APP_ID" "$CANDIDATE_SHA" >> "$GITHUB_STEP_SUMMARY"
