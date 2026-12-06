@@ -144,7 +144,7 @@ class PostgreSQLRLSTests(unittest.TestCase):
                 owner.execute(add)
         validate_runtime_database(self.engine)
 
-
+    def test_hosted_runtime_refuses_membership_column_writes(self):
         from enterprise_core.deployment import validate_runtime_database
         with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
             owner.execute("GRANT UPDATE(role) ON tenant_memberships TO fraudshield_app")
