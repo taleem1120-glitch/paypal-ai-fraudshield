@@ -20,18 +20,20 @@ from risk_intelligence import Scenario, explain
 START=1767225600
 CUTS=(START+150*DAY,START+210*DAY,START+270*DAY)
 SEED=6042026
+FRESH_SEED=70620261
+VALIDATION_FPR_MARGIN=.5
 
 
-def simulate():
+def simulate(seed):
     """Overlapping legitimate and attack sessions, including benign bursts and device changes.
     All behavioral inputs are derived from observed events, never labels or attack IDs.
     Conditional distributions are assumptions, not measured customer behavior.
     """
-    rng=np.random.default_rng(SEED)
+    rng=np.random.default_rng(seed)
     rows=[]
     for i in range(1600):
         tenant="t"+str(i%4)
-        account="a"+str(i)
+        account="a"+str(seed)+"-"+str(i)
         base=float(rng.lognormal(4.4,.65))
         normal="d"+str(i)
         other=normal+"-alt"
@@ -80,8 +82,8 @@ def thresholds(y,s,base):
     ends=np.flatnonzero(np.r_[ss[:-1]!=ss[1:],True])
     tp=np.cumsum(ys)[ends]; fp=ends+1-tp
     rec=tp/int(y.sum()); pre=tp/(tp+fp); fpr=fp/int((y==0).sum())
-    good=np.flatnonzero((rec>=base["recall"]+.01)&(pre>=base["precision"]+.01)&(fpr<=base["fpr"]))
-    cap=np.flatnonzero(fpr<=base["fpr"])
+    good=np.flatnonzero((rec>=base["recall"]+.01)&(pre>=base["precision"]+.01)&(fpr<=base["fpr"]*VALIDATION_FPR_MARGIN))
+    cap=np.flatnonzero(fpr<=base["fpr"]*VALIDATION_FPR_MARGIN)
     def choose(ix):
         if not len(ix): return None
         i=max(ix,key=lambda k:(rec[k],pre[k],-fpr[k]))
@@ -90,7 +92,11 @@ def thresholds(y,s,base):
 
 
 def main():
-    rows=simulate()
+    # Independent account cohorts, no previous test rows used for any fitting,
+    # threshold selection or new test metrics. Fresh cohort retains its own warm-up.
+    dev=[r for r in simulate(SEED) if r[0].occurred<CUTS[1]]
+    fresh=simulate(FRESH_SEED)
+    rows=sorted(dev+fresh,key=lambda r:(r[0].observed,r[0].transaction))
     events=[r[0] for r in rows]
     features=np.asarray(extract(events),dtype=float)
     basic=np.asarray([[math.log1p(r[0].amount_cents/100),*r[2]] for r in rows],dtype=float)
@@ -98,8 +104,9 @@ def main():
     rule=np.asarray([explain(Scenario("benchmark",str(r[0].amount_cents/100),*r[2]))["rule_score"] for r in rows])
     times=np.asarray([r[0].occurred for r in rows]); available=np.asarray([r[3] for r in rows])
     idx=[]
-    for start,end in zip((START,*CUTS[:-1]),CUTS):
-        ix=np.flatnonzero((times>=start)&(times<end)&(available<=end))
+    fresh_mask=np.asarray([r[0].account.startswith("a"+str(FRESH_SEED)+"-") for r in rows])
+    for split,(start,end) in enumerate(zip((START,*CUTS[:-1]),CUTS)):
+        ix=np.flatnonzero((times>=start)&(times<end)&(available<=end)&(fresh_mask==(split==2)))
         if min(int(y[ix].sum()),int((y[ix]==0).sum()))<30: raise ValueError("insufficient mature labels")
         idx.append(ix)
     tr,va,te=idx
@@ -123,7 +130,22 @@ def main():
         _,_,key,model,x,v=max(eligible,key=lambda z:z[:2])
         scores=model.predict_proba(x[te])[:,1]
         t=metrics(y[te],scores,v["threshold"])
-        chosen=dict(name=key,validation=v,test=t)
+        # Paired cluster bootstrap on accounts; uncertainty only, never selection.
+        groups={}
+        for i,truth,old,new in zip(te,y[te],rule[te]>=60,scores>=v["threshold"]):
+            key_account=(rows[i][0].tenant,rows[i][0].account)
+            a=groups.setdefault(key_account,np.zeros(6,dtype=int))
+            a+=np.array([int(truth),int(not truth),int(truth and old),
+                         int(not truth and old),int(truth and new),int(not truth and new)])
+        a=np.stack(list(groups.values()))
+        rng=np.random.default_rng(10933); delta=[]
+        for _ in range(500):
+            pos,neg,tp0,fp0,tp1,fp1=a[rng.integers(0,len(a),len(a))].sum(axis=0)
+            if min(pos,neg,tp0+fp0,tp1+fp1):
+                delta.append([tp1/pos-tp0/pos,tp1/(tp1+fp1)-tp0/(tp0+fp0),(fp1-fp0)/neg])
+        intervals=np.quantile(delta,[.025,.975],axis=0).T.tolist() if len(delta)>=450 else None
+        chosen=dict(name=key,validation=v,test=t,paired_account_bootstrap95_delta=intervals,
+                    bootstrap_order=["recall","precision","fpr"],bootstrap_replicates=len(delta))
         gate=("PASS_DESCRIPTIVE" if t["recall"]>=bt["recall"]+.01 and
               t["precision"]>=bt["precision"]+.01 and t["fpr"]<=bt["fpr"] else "FAIL")
     # Hash generated data without retaining records.
@@ -131,13 +153,13 @@ def main():
     for e,label,flags,avail in rows:
         h.update((json.dumps([e.tenant,e.account,e.transaction,e.occurred,e.observed,e.amount_cents,e.device,
                              label,flags,avail],separators=(",",":"))+"\n").encode())
-    report=dict(provenance="synthetic account histories only",seed=SEED,events=len(rows),
+    report=dict(provenance="synthetic account histories only",seed=SEED,fresh_test_seed=FRESH_SEED,validation_fpr_margin=VALIDATION_FPR_MARGIN,events=len(rows),
                 sha256=h.hexdigest(),behavioral_features=FEATURE_NAMES,
                 partitions=[dict(rows=len(ix),fraud=int(y[ix].sum())) for ix in idx],
-                excluded_immature=len(rows)-sum(map(len,idx)),baseline_validation=bv,baseline_test=bt,
+                excluded_warmup_or_immature=len(rows)-sum(map(len,idx)),baseline_validation=bv,baseline_test=bt,
                 candidates=diagnostics,chosen=chosen,holdout_gate=gate,
                 limits=["Simulator explicitly assumes fraud bursts and device changes; not evidence of real-world efficacy.",
-                        "Same simulated accounts may recur across chronological partitions; no customer-level independence claim.",
+                        "Train and validation share simulated accounts; fresh test uses entirely separate simulated accounts. Same simulation assumptions remain.",
                         "No source labels used in feature extraction; no automatic decisions or deployment.",
                         "Production data, consent, observation completeness, bounded streaming state and independent audit remain required."])
     out=Path(sys.argv[1]);out.parent.mkdir(parents=True,exist_ok=True)
