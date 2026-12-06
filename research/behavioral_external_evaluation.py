@@ -40,7 +40,7 @@ def choose(y,s,base,total_pos,total):
 
 def evaluate(rows,cutoffs):
     features,parts=cohorts(rows,cutoffs)
-    sets=[]; summary=[]
+    sets=[]; summary=[]; account_sets=[]
     for p in parts:
         ids=p["scored"]; mature=p["mature"]
         y=np.asarray([rows[i].label for i in ids],dtype=int)
@@ -52,6 +52,7 @@ def evaluate(rows,cutoffs):
         rule=np.asarray([explain(Scenario("offline",str(rows[i].event.amount_cents/100),
                        *map(bool,rows[i].flags)))["rule_score"] for i in ids])
         sets.append((x,y,rule,positives,len(mature)))
+        account_sets.append({(rows[i].event.tenant,rows[i].event.account) for i in ids})
         summary.append(dict(events=len(p["period"]),mature=len(mature),scored=len(ids),
                             mature_fraud=positives,unknown_or_late=len(p["period"])-len(mature)))
     tr,va,te=sets
@@ -61,7 +62,8 @@ def evaluate(rows,cutoffs):
     model.fit(tr[0],tr[1])
     sv=model.predict_proba(va[0])[:,1]
     selected=choose(va[1],sv,base_v,va[3],va[4])
-    result=dict(partitions=summary,baseline_validation=base_v,baseline_test=base_t,
+    result=dict(partitions=summary,account_overlap={"test_vs_train":len(account_sets[2]&account_sets[0]),
+                "test_vs_validation":len(account_sets[2]&account_sets[1])},baseline_validation=base_v,baseline_test=base_t,
                 chosen_validation=selected,chosen_test=None,gate="NO_CANDIDATE")
     if selected:
         st=model.predict_proba(te[0])[:,1]
@@ -78,6 +80,8 @@ def main():
     p.add_argument("--cutoffs",required=True,nargs=3,type=int)
     p.add_argument("--out",required=True,type=Path)
     args=p.parse_args()
+    if args.csv.resolve()==args.out.resolve():
+        p.error("output must not overwrite the input dataset")
     rows,digest=read(args.csv)
     report=evaluate(rows,args.cutoffs)
     report.update(dataset_sha256=digest,cutoffs=args.cutoffs,
@@ -87,6 +91,7 @@ def main():
                     "Missing flags abstain; recall includes missed mature positives.",
                     "FPR measured on scored negatives; account clustering not adjusted in Wilson intervals.",
                     "Time boundaries and token/history completeness require owner verification.",
+                    "Account overlap is reported; temporal separation alone is not independent-account validation.",
                     "No model persistence or automatic decision."])
     args.out.parent.mkdir(parents=True,exist_ok=True)
     args.out.write_text(json.dumps(report,indent=2,allow_nan=False)+"\n")
