@@ -7,6 +7,7 @@ import re
 DAY = 86400
 WINDOW = 30 * DAY
 MAX_EVENTS = 250000
+MAX_ACCOUNT_EVENTS = 4096
 TOKEN = re.compile(r"[A-Za-z0-9_-]{1,128}\Z")
 FEATURE_NAMES = (
     "prior_count_10m", "prior_count_24h", "prior_count_30d",
@@ -59,7 +60,10 @@ def extract(events):
             raise ValueError("decision times must be ordered")
         if last is not None and event.observed != last:
             for old in pending:
-                hist[(old.tenant, old.account)].append(old)
+                bucket = hist[(old.tenant, old.account)]
+                if len(bucket) >= MAX_ACCOUNT_EVENTS:
+                    raise ValueError("account history limit; no silent truncation")
+                bucket.append(old)
             pending.clear()
         last = event.observed
         ident = (event.tenant,event.transaction)
