@@ -12,7 +12,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import HistGradientBoostingClassifier
 from sklearn.metrics import average_precision_score
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, PolynomialFeatures
 
 from risk_evaluation import FIELDS, load, instant, wilson
 from risk_intelligence import Scenario, explain
@@ -73,26 +73,40 @@ def evaluate(raw, cutoffs):
     base_t = metrics(te, te[2], 60)
     candidates = {
         "logistic": make_pipeline(StandardScaler(), LogisticRegression(C=1, max_iter=1000)),
-        "monotone_hgb": HistGradientBoostingClassifier(max_iter=100, max_leaf_nodes=7,
-                  min_samples_leaf=100, l2_regularization=5, monotonic_cst=[1,1,1,1],
-                  early_stopping=False, random_state=42),
+        "quadratic_interactions": make_pipeline(PolynomialFeatures(2,include_bias=False),
+                    StandardScaler(), LogisticRegression(C=.3,max_iter=1000)),
+        "monotone_hgb": HistGradientBoostingClassifier(max_iter=100,max_leaf_nodes=7,
+                    min_samples_leaf=100,l2_regularization=5,
+                    monotonic_cst=[1,1,1,1],early_stopping=False,random_state=42),
+        "flexible_amount_hgb": HistGradientBoostingClassifier(max_iter=120,max_leaf_nodes=15,
+                    min_samples_leaf=75,l2_regularization=5,
+                    monotonic_cst=[0,1,1,1],early_stopping=False,random_state=42),
     }
-    # Selection exclusively on validation. Prefer the higher precision only among
-    # candidates that improve recall and precision without raising false-positive rate.
+    # Exact distinct-score sweep instead of a coarse quantile grid.
+    # Choose only on validation; all four models are prespecified.
     eligible = []
     diagnostics = {}
     for name, model in candidates.items():
-        model.fit(tr[0], tr[1])
-        sv = model.predict_proba(va[0])[:,1]
-        # Predeclared quantile grid plus score boundaries; no test-driven thresholds.
-        thresholds = np.unique(np.quantile(sv, np.linspace(.80, 1, 201)))
-        measures = [metrics(va, sv, t) for t in thresholds]
-        feasible = [m for m in measures if m["recall"] >= base_v["recall"]+.01
-                    and m["precision"] >= base_v["precision"]+.01 and m["fpr"] <= base_v["fpr"]]
-        diagnostics[name] = dict(validation_ap=float(average_precision_score(va[1],sv)),
-                                 feasible_thresholds=len(feasible))
-        if feasible:
-            m = max(feasible,key=lambda m:(m["precision"],m["recall"],-m["fpr"]))
+        model.fit(tr[0],tr[1])
+        sv=model.predict_proba(va[0])[:,1]
+        order=np.argsort(-sv,kind="stable")
+        ss,ys=sv[order],va[1][order]
+        ends=np.flatnonzero(np.r_[ss[:-1]!=ss[1:],True])
+        tp=np.cumsum(ys)[ends]
+        fp=ends+1-tp
+        rec=tp/va[4]
+        pre=tp/(tp+fp)
+        fpr=fp/(len(ys)-ys.sum())
+        ok=(rec>=base_v["recall"]+.01)&(pre>=base_v["precision"]+.01)&(fpr<=base_v["fpr"])
+        indices=np.flatnonzero(ok)
+        cap=np.flatnonzero(fpr<=base_v["fpr"])
+        best_cap=max(cap,key=lambda i:(rec[i],pre[i],-fpr[i])) if len(cap) else None
+        diagnostics[name]=dict(validation_ap=float(average_precision_score(va[1],sv)),
+                               feasible_thresholds=len(indices),
+                               best_recall_under_baseline_fpr=metrics(va,sv,ss[ends[best_cap]]) if best_cap is not None else None)
+        if len(indices):
+            i=max(indices,key=lambda i:(pre[i],rec[i],-fpr[i]))
+            m=metrics(va,sv,ss[ends[i]])
             eligible.append((m["precision"],m["recall"],name,model,m))
     result = dict(schema="fex.compatible.research.v1", cutoffs=cutoffs,
                   partitions=[dict(rows=g[3],scored=len(g[1]),positives=g[4]) for g in (tr,va,te)],
@@ -108,11 +122,11 @@ def evaluate(raw, cutoffs):
     return result
 
 
-def simulation():
+def simulation(seed=904713):
     # Explicit simulated observations: independent RNG draws; fraud subtype and
     # latent risk induce overlapping distributions rather than labels from rule scores.
     # Separate temporal regime for drift; some legitimate cross-border/high-value users.
-    rng = np.random.default_rng(904713)
+    rng = np.random.default_rng(seed)
     origin = datetime(2026,1,1,tzinfo=timezone.utc)
     out = io.StringIO(newline="")
     writer = csv.writer(out)
@@ -154,11 +168,25 @@ def main():
             raw=source.read(50*1024*1024+1)
         cutoffs=a.cutoffs
     else:
-        raw=simulation()
+        # Preserve the original development cohort, discard its previously observed
+        # test cohort and use a separately generated, sealed-by-seed later cohort.
+        boundary=instant("2026-06-30T00:00:00Z")
+        buf=io.StringIO(newline="")
+        wr=csv.writer(buf)
+        wr.writerow(FIELDS)
+        for seed, keep_later in ((904713,False),(1770493,True)):
+            for row in csv.reader(io.StringIO(simulation(seed).decode())):
+                if row[0]=="transaction_id":
+                    continue
+                if (instant(row[1])>=boundary)==keep_later:
+                    row[0]=("fresh-" if keep_later else "development-")+row[0]
+                    wr.writerow(row)
+        raw=buf.getvalue().encode()
         cutoffs=["2026-05-01T00:00:00Z","2026-06-30T00:00:00Z","2026-10-01T00:00:00Z"]
     report=evaluate(raw,cutoffs)
     report["provenance"]="user-supplied, unverified" if a.csv else "synthetic simulated 2026 scenario, not bank records"
     report["limits"]=["No actual fraud or production improvement claim.",
+                       "Second experiment uses a new simulated holdout seed; still the same simulation family.",
                        "No model weights, raw transactions or customer identifiers retained.",
                        "Fixed synthetic scenario is not independent external validation.",
                        "Observed label timing simulated for synthetic case; supplied for external case.",
