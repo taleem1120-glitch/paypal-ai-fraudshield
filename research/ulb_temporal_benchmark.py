@@ -21,7 +21,7 @@ COLS = ["Time"] + FEATURES + ["Class"]
 
 def load():
     errors = []
-    for data_id in (1597, 42397, 43627):
+    for data_id in (42397, 1597, 43627):
         try:
             data = fetch_openml(data_id=data_id, as_frame=True, parser="auto",
                                 n_retries=1, delay=1)
@@ -29,7 +29,12 @@ def load():
             frame.columns = [str(c).strip() for c in frame.columns]
             if not set(COLS).issubset(frame.columns):
                 raise ValueError("missing original Time/features/label")
-            frame = frame[COLS].apply(pd.to_numeric, errors="raise")
+            frame = frame[COLS].copy()
+            # OpenML version 42397 encodes the binary target as True/False.
+            labels = frame.Class.astype(str).str.strip().str.lower()
+            if set(labels.unique()) == {"true", "false"}:
+                frame["Class"] = labels.map({"true": 1, "false": 0})
+            frame = frame.apply(pd.to_numeric, errors="raise")
             if len(frame) != 284807 or set(frame.Class.unique()) != {0, 1} or frame.Class.sum() != 492:
                 raise ValueError("not full original ULB class counts")
             if not np.isfinite(frame.to_numpy()).all() or (frame.Amount < 0).any():
