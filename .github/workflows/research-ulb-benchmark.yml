@@ -1,0 +1,39 @@
+name: Public real-card fraud research benchmark
+on:
+  push:
+    branches: [research/fex-risk-validation-20261205]
+    paths: ['research/ulb_temporal_benchmark.py', '.github/workflows/research-ulb-benchmark.yml']
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install pinned research dependencies only
+        run: python -m pip install numpy==2.2.6 pandas==2.2.3 scipy==1.15.3 scikit-learn==1.6.1 joblib==1.4.2 threadpoolctl==3.6.0
+      - name: Evaluate historical transactions with fixed holdout
+        run: |
+          set -o pipefail
+          python research/ulb_temporal_benchmark.py benchmark-evidence/report.json | tee benchmark.log
+          git rev-parse HEAD > benchmark-evidence/revision.txt
+          python -m pip freeze > benchmark-evidence/dependencies.txt
+          cat benchmark-evidence/report.json >> "$GITHUB_STEP_SUMMARY"
+      - name: Retain aggregate metrics only
+        if: success()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ulb-chronological-research-metrics
+          path: benchmark-evidence/
+          retention-days: 14
+          if-no-files-found: error
