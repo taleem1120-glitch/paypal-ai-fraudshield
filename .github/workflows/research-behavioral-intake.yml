@@ -1,0 +1,30 @@
+name: Authorized offline behavioral intake verification
+on:
+  push:
+    branches: [research/fex-risk-validation-20261205]
+    paths: ['research/behavioral_data_intake.py','research/behavioral_external_evaluation.py','research/test_behavioral_data_intake.py','research/test_behavioral_external_evaluation.py','.github/workflows/research-behavioral-intake.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Validate behavioral history and strict input boundary
+        run: python -m unittest -v research.test_behavioral_features research.test_behavioral_data_intake
+      - name: Install bounded research dependencies
+        run: python -m pip install numpy==2.2.6 scipy==1.15.3 scikit-learn==1.6.1 joblib==1.4.2 threadpoolctl==3.6.0
+      - name: Verify external evaluator with fabricated fixtures only
+        run: python -m unittest -v research.test_behavioral_external_evaluation
+      - run: python -m pip check
