@@ -78,7 +78,11 @@ def record_transaction(session, principal, tenant_id, case_id, request_id, raw):
     key = {"tenant_id": tenant_id, "case_id": case_id, "request_id": request_id}
     insert = {"postgresql": pg_insert, "sqlite": sqlite_insert}[session.get_bind().dialect.name]
     stmt = insert(TransactionReceipt).values(**key, digest=receipt["sha256"])
-    session.execute(stmt.on_conflict_do_nothing())
-    if session.get(TransactionReceipt, key).digest != receipt["sha256"]:
-        raise RequestConflict("Transaction key conflict.")
+    inserted_digest = session.scalar(
+        stmt.on_conflict_do_nothing().returning(TransactionReceipt.digest)
+    )
+    if inserted_digest is None:
+        existing = session.get(TransactionReceipt, key)
+        if existing is None or existing.digest != receipt["sha256"]:
+            raise RequestConflict("Transaction key conflict.")
     return receipt
