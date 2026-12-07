@@ -215,6 +215,36 @@ class EnterpriseAPITests(unittest.TestCase):
         finally:
             engine.dispose()
 
+    def test_persisted_receipt_retries_are_read_only(self):
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+        from enterprise_core.authorization import AuthorizationDenied
+
+        case_id = self.api.post("/cases", headers=self.headers(),
+                                json={"title": "Immutable retry"}).json()["case_id"]
+        principal = VerifiedPrincipal("alice", self.issuer, "case-api")
+        original = export_audit_json(create_audit_report({}, 0, False, 0, "low", "review", [])).encode()
+        changed = export_audit_json(create_audit_report({}, 1, False, 0, "low", "review", [])).encode()
+        request_id = str(uuid4())
+        engine = make_engine()
+        try:
+            with Session(engine) as session, session.begin():
+                receipt = evidence.record_transaction(session, principal, self.tenant, case_id, request_id, original)
+            with Session(engine) as session, session.begin():
+                with patch.object(session, "begin_nested", side_effect=AssertionError("Unexpected savepoint")), patch.object(
+                    evidence, "_preserve_validated", side_effect=AssertionError("Unexpected evidence write")):
+                    self.assertEqual(evidence.record_transaction(session, principal, self.tenant, case_id,
+                                                                  request_id, original), receipt)
+                    with self.assertRaises(evidence.RequestConflict):
+                        evidence.record_transaction(session, principal, self.tenant, case_id, request_id, changed)
+                    with self.assertRaises(ValueError):
+                        evidence.record_transaction(session, principal, self.tenant, case_id, request_id, b"{}")
+                    with self.assertRaises(AuthorizationDenied):
+                        evidence.record_transaction(session, VerifiedPrincipal("bob", self.issuer, "case-api"),
+                                                    self.tenant, case_id, request_id, original)
+        finally:
+            engine.dispose()
+
     def test_case_assignment_note_and_transition(self):
         headers = self.headers()
         case_id = self.api.post("/cases",headers=headers,json={"title":"Case A"}).json()["case_id"]
