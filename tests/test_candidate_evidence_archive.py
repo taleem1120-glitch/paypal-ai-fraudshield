@@ -4,7 +4,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from scripts.verify_candidate_evidence import verify, REQUIRED
+from scripts.verify_candidate_evidence import verify, REQUIRED, EXPECTED_HTTP
 
 class EvidenceArchiveTests(unittest.TestCase):
     def fixture(self, tmp, *, revision="a"*40, scan=None, duplicate=False, missing=False):
@@ -12,7 +12,7 @@ class EvidenceArchiveTests(unittest.TestCase):
         values=[revision,"sha256:"+"b"*64,
                 json.dumps(scan if scan is not None else {"Results":[{"Target":"test","Vulnerabilities":[]}]}),
                 json.dumps({"paths":{"/healthz":{}}}),
-                "\n".join([f"GET /test/{i} 200 PASS" for i in range(9)]+["No database row count changes from rejected requests."])]
+                "\n".join(list(EXPECTED_HTTP)+["No database row count changes from rejected requests."])]
         with zipfile.ZipFile(p,"w") as z:
             for name,value in zip(REQUIRED,values):
                 if missing and name==REQUIRED[-1]: continue

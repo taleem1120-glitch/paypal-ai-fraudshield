@@ -16,6 +16,18 @@ REV = re.compile(r"[0-9a-f]{40}\Z")
 REQUIRED = ("fraudshield-candidate-revision.txt","fraudshield-image-id.txt",
             "fraudshield-trivy.json","fraudshield-openapi.json","fraudshield-http-boundary.txt")
 
+CASE = "00000000-0000-4000-8000-000000000002"
+RECEIPT = f"/forge/cases/{CASE}/receipts/" + "0"*64
+EXPECTED_HTTP = (
+    "GET /healthz 200 PASS", "GET /cases 401 PASS",
+    "POST /forge/cases/pilot 401 PASS",
+    f"GET /forge/cases/{CASE}/receipts 401 PASS",
+    f"POST {RECEIPT}/verify 401 PASS",
+    f"POST {RECEIPT}/report-verify 401 PASS",
+    f"POST {RECEIPT}/verify 401 PASS",
+    "GET /cases 400 PASS", "POST /forge/cases/pilot 413 PASS",
+)
+
 def verify(archive, manifest):
     if manifest.get("schema")!="fex-internal-evidence-v1":
         raise ValueError("unknown manifest schema")
@@ -79,7 +91,7 @@ def verify(archive, manifest):
             raise ValueError("missing API contract")
         lines=read(REQUIRED[4]).splitlines()
         passes=[x for x in lines if x.endswith(" PASS")]
-        if len(passes)!=9 or len(set(passes))!=9 or "No database row count changes from rejected requests." not in lines:
+        if tuple(passes)!=EXPECTED_HTTP or "No database row count changes from rejected requests." not in lines:
             raise ValueError("incomplete HTTP boundary transcript")
     return {"status":"PASS_INTERNAL_ARTIFACT_CHECK","candidate":revision,"local_image_id":image,
             "archive_sha256":digest,"http_checks":9,"high_critical_in_retained_scan":findings,
