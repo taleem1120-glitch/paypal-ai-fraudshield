@@ -385,6 +385,65 @@ class EnterpriseAPITests(unittest.TestCase):
         finally:
             engine.dispose()
 
+    def test_forge_distinct_investigators_and_unmapped_signed_actor(self):
+        from types import SimpleNamespace
+        from sqlalchemy import select
+        from enterprise_core.models import AuditEvent, CaseEvidence
+        engine = make_engine()
+        try:
+            with Session(engine) as session, session.begin():
+                session.add(TenantMembership(tenant_id=self.tenant, subject_id="carol",
+                                             role="investigator"))
+            bindings = {"account-a":"alice", "account-c":"carol", "account-b":"bob"}
+            self.enterContext(patch.dict(os.environ, {
+                "FRAUDSHIELD_FORGE_APP_ID":"test-app",
+                "FRAUDSHIELD_FORGE_INSTALLATION_ID":"installation",
+                "FRAUDSHIELD_FORGE_ENVIRONMENT_ID":"env",
+                "FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS":json.dumps(bindings),
+                "FRAUDSHIELD_PILOT_TENANT_ID":self.tenant,
+                "FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID":"confluence-install",
+            }))
+            keys = self.enterContext(patch("enterprise_core.forge_remote.forge_keys"))
+            keys.return_value.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
+
+            def invocation(account, report=False, **changes):
+                now = int(time.time())
+                claims = {"iss":"forge/invocation-token","aud":"test-app","iat":now,
+                          "nbf":now,"exp":now+60,"principal":account,
+                          "app":{"id":"test-app","installationId":"confluence-install" if report else "installation",
+                                 "environment":{"id":"env"},"module":{"key":"fraudshield-evidence-report" if report else "fraudshield-case-receipt"}}}
+                return {"Authorization":"Bearer "+jwt.encode(claims | changes,self.key,algorithm="RS256",headers={"kid":"test"})}
+
+            result = self.api.post("/forge/cases/pilot",headers=invocation("account-a"))
+            self.assertEqual(result.status_code,200,result.text)
+            receipt = result.json()
+            case = receipt["case_id"]
+            path = f"/forge/cases/{case}/receipts/{receipt['sha256']}"
+            self.assertEqual(self.api.post(path+"/verify",headers=invocation("account-a")).status_code,200)
+            self.assertEqual(self.api.post(path+"/verify",headers=invocation("account-c")).status_code,200)
+            self.assertEqual(self.api.post(path+"/report-verify",headers=invocation("account-c",True)).status_code,200)
+            for account in ("unmapped","account-b"):
+                for report in (False,True):
+                    with self.subTest(account=account,report=report):
+                        endpoint=path+("/report-verify" if report else "/verify")
+                        self.assertEqual(self.api.post(endpoint,headers=invocation(account,report)).status_code,403)
+            # Signed token alone does not excuse a malformed mapping configuration.
+            for raw in ('{"account-a":"alice","alias":"alice"}',
+                        '{"account-a":"alice","account-a":"carol"}',
+                        '{"account-a":"alice","bad":null}', '{}', '[]',
+                        '{"account-a":"alice","bad":" bob"}'):
+                with self.subTest(mapping=raw), patch.dict(os.environ,{"FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS":raw}):
+                    self.assertEqual(self.api.post(path+"/verify",headers=invocation("account-a")).status_code,503)
+            with Session(engine) as session:
+                events=session.scalars(select(AuditEvent).where(AuditEvent.event_type=="evidence.verified",
+                    AuditEvent.object_id==case)).all()
+                self.assertEqual(sorted(e.actor_id for e in events),["alice","carol","carol"])
+                original=session.scalar(select(CaseEvidence).where(CaseEvidence.case_id==case))
+                import hashlib
+                self.assertEqual(hashlib.sha256(original.payload).hexdigest(),receipt["sha256"])
+        finally:
+            engine.dispose()
+
     def test_pilot_is_tenant_gated_repeatable_and_verifiable(self):
         from enterprise_core.forge_remote import forge_identity
         from enterprise_core.authentication import VerifiedPrincipal

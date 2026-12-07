@@ -161,7 +161,7 @@ def verify_audit_report(report):
     if not isinstance(digest, str):
         return False
 
-    if len(digest) != 64:
+    if len(digest) != 64 or any(ch not in '0123456789abcdef' for ch in digest):
         return False
 
     content = {
@@ -172,7 +172,7 @@ def verify_audit_report(report):
 
     try:
         expected = calculate_sha256(content)
-    except (TypeError, ValueError, OverflowError):
+    except (TypeError, ValueError, OverflowError, RecursionError):
         return False
 
     return hmac.compare_digest(expected, digest)
