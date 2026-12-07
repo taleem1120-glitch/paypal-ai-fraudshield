@@ -76,6 +76,20 @@ class RiskContractTests(unittest.TestCase):
         self.assertEqual(rule_score("1000.01", "USD")[0], 25)
         self.assertEqual(rule_score("1", "USD", True, True, True)[0], 75)
 
+    def test_ambiguous_indicators_rejected_before_model_inference(self):
+        for invalid in ("false", "0", 0, 1, None, [], 2):
+            for position in range(3):
+                flags = [False, False, False]
+                flags[position] = invalid
+                with self.subTest(invalid=invalid, position=position):
+                    with self.assertRaises(ValueError):
+                        rule_score("100", "USD", *flags)
+                    model = unittest.mock.Mock()
+                    with self.assertRaises(ValueError):
+                        score_transaction(model, "100", "USD", *flags)
+                    model.predict.assert_not_called()
+                    model.decision_function.assert_not_called()
+
     def test_non_usd_rejected_without_fx_assumption(self):
         with self.assertRaises(ValueError):
             rule_score("100", "IQD")

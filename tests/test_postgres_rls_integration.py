@@ -144,7 +144,7 @@ class PostgreSQLRLSTests(unittest.TestCase):
                 owner.execute(add)
         validate_runtime_database(self.engine)
 
-
+    def test_hosted_runtime_refuses_membership_column_writes(self):
         from enterprise_core.deployment import validate_runtime_database
         with psycopg.connect(ADMIN_URL, autocommit=True) as owner:
             owner.execute("GRANT UPDATE(role) ON tenant_memberships TO fraudshield_app")
@@ -323,6 +323,13 @@ class PostgreSQLRLSTests(unittest.TestCase):
             with Session(self.engine) as session, session.begin():
                 evidence.record_transaction(session, principal, self.tenant_a, case.id,
                                             request_id, changed)
+        # A caller may handle a conflict and still commit other work.
+        with Session(self.engine) as session, session.begin():
+            with self.assertRaises(evidence.RequestConflict):
+                evidence.record_transaction(session, principal, self.tenant_a, case.id,
+                                            request_id, changed)
+            self.assertEqual(evidence.record_transaction(session, principal, self.tenant_a,
+                             case.id, request_id, original), receipt)
         with Session(self.engine) as session, session.begin():
             self.assertEqual(evidence.retrieve(session, principal, self.tenant_a, case.id,
                                                receipt["sha256"]), original)
@@ -416,6 +423,97 @@ class PostgreSQLRLSTests(unittest.TestCase):
             "max_ms":round(durations[-1],3),"conflict_rollback_passed":True,
             "scope":"synthetic local PostgreSQL service calls; not HTTP or production SLA"
         },sort_keys=True),flush=True)
+
+    def test_paired_receipt_savepoint_performance(self):
+        """Compare the old receipt path and safe path on the same disposable runner.
+
+        The baseline is test-only, reproducing 9deba5b's receipt method. It
+        deliberately excludes conflicts; it must never be used in production.
+        No absolute speed threshold or production SLA is inferred.
+        """
+        from concurrent.futures import ThreadPoolExecutor
+        from statistics import median
+        from time import perf_counter
+        import hashlib
+        import json
+        import math
+        from sqlalchemy.dialects.postgresql import insert as pg_insert
+        from audit_reporting import create_audit_report, export_audit_json
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+        from enterprise_core.models import TransactionReceipt
+
+        principal = VerifiedPrincipal(self.subject, "test", "test")
+        def baseline(session, principal, tenant_id, case_id, request_id, raw):
+            receipt = evidence.preserve(session, principal, tenant_id, case_id, raw)
+            key = {"tenant_id": tenant_id, "case_id": case_id, "request_id": request_id}
+            stmt = pg_insert(TransactionReceipt).values(**key, digest=receipt["sha256"])
+            inserted_digest = session.scalar(
+                stmt.on_conflict_do_nothing().returning(TransactionReceipt.digest))
+            if inserted_digest is None:
+                existing = session.get(TransactionReceipt, key)
+                if existing is None or existing.digest != receipt["sha256"]:
+                    raise evidence.RequestConflict("Transaction key conflict.")
+            return receipt
+
+        items = [(str(uuid4()), export_audit_json(create_audit_report(
+            {}, i, False, 0, "low", "review", [])).encode()) for i in range(24)]
+        expected = {key: hashlib.sha256(raw).hexdigest() for key, raw in items}
+        workload = items + list(reversed(items))
+        def trial(handler):
+            case = create_case(self.session, tenant_id=self.tenant_a,
+                               actor_id=self.subject, title="Paired synthetic performance")
+            self.session.commit()
+            case_id = case.id
+            def submit(item):
+                key, raw = item
+                start = perf_counter()
+                with Session(self.engine) as session, session.begin():
+                    session.execute(text("SET LOCAL statement_timeout = '10s'"))
+                    receipt = handler(session, principal, self.tenant_a, case_id, key, raw)
+                return key, receipt, (perf_counter() - start) * 1000
+            start = perf_counter()
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(submit, workload))
+            elapsed = perf_counter() - start
+            for key, receipt, _ in results:
+                self.assertEqual(receipt["sha256"], expected[key])
+                self.assertEqual(receipt["case_id"], case_id)
+            with Session(self.engine) as session, session.begin():
+                session.execute(text("SELECT set_config('app.tenant_id', :tenant, true)"),
+                                {"tenant": self.tenant_a})
+                for table in ("case_evidence", "transaction_receipts"):
+                    self.assertEqual(session.scalar(text(
+                        "SELECT count(*) FROM " + table + " WHERE case_id=:case"),
+                        {"case": case_id}), 24)
+                self.assertEqual(session.scalar(text(
+                    "SELECT count(*) FROM audit_events WHERE object_id=:case "
+                    "AND event_type='evidence.preserved'"), {"case": case_id}), 24)
+            times = sorted(x[2] for x in results)
+            return {"requests_per_second": round(len(results)/elapsed, 3),
+                    "p95_ms": round(times[math.ceil(.95*len(times))-1], 3)}
+
+        handlers = {"baseline": baseline, "safe": evidence.record_transaction}
+        # Warm both paths, then alternate pair order to reduce systematic bias.
+        trial(baseline)
+        trial(evidence.record_transaction)
+        pairs = []
+        for index in range(6):
+            order = ("baseline", "safe") if index % 2 == 0 else ("safe", "baseline")
+            pair = {name: trial(handlers[name]) for name in order}
+            pairs.append(pair)
+        summary = {
+            name: {metric: round(median(p[name][metric] for p in pairs), 3)
+                   for metric in ("requests_per_second", "p95_ms")}
+            for name in handlers}
+        print("FRAUDSHIELD_PAIRED_SAVEPOINT " + json.dumps({
+            "pairs": pairs, "medians": summary, "measured_requests": 6*2*48,
+            "warmup_requests": 96, "workers": 4,
+            "median_paired_throughput_ratio": round(median(
+                p["safe"]["requests_per_second"]/p["baseline"]["requests_per_second"]
+                for p in pairs), 4),
+            "scope": "same-runner synthetic service calls; no conflict workload or SLA"
+        }, sort_keys=True), flush=True)
 
     def test_runtime_engine_restart_preserves_receipts_and_custody(self):
         from audit_reporting import create_audit_report, export_audit_json

@@ -7,6 +7,7 @@ on:
       - phase-1-fraudshield-hardening
       - enterprise/fraudshield-enterprise-x-foundation
       - enterprise/neon-integrity-validation-20261205
+      - integration/fex-commercial-candidate-20261207
   pull_request:
     branches:
       - main
