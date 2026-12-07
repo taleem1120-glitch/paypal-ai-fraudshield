@@ -39,13 +39,13 @@ class ExternalTests(unittest.TestCase):
         records=[]
         for i in range(40):
             for label in (1,0):
-                records.append(row(f"{i}-{label}",100+i*2+label,
+                records.append(row(f"{i}-{label}",100+i*2+(1-label),
                                    account=f"acct-{i}",label=str(label)))
         rows=parse(raw(records))
         mature=list(range(80))
-        scored=list(range(0,80,2))+list(range(1,80,2))
-        old=np.array([True]*20+[False]*20+[True]*10+[False]*30)
-        new=np.array([True]*30+[False]*10+[False]*40)
+        scored=list(range(0,60,2))+list(range(1,80,2))
+        old=np.array([True]*20+[False]*10+[True]*10+[False]*30)
+        new=np.array([True]*30+[False]*40)
         r=paired_account_uncertainty(rows,mature,scored,old,new,replicates=100)
         self.assertEqual(r["account_clusters"],40)
         self.assertGreaterEqual(r["valid_replicates"],95)
