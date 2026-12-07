@@ -1,0 +1,28 @@
+name: Verify retained commercial candidate evidence
+on:
+  push:
+    branches: [integration/fex-commercial-candidate-20261207]
+    paths: ['.github/workflows/verify-retained-evidence.yml','scripts/verify_candidate_evidence.py','docs/evidence/candidate-20261207.json','tests/test_candidate_evidence_archive.py']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify exact retained internal artifact from GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/47854295514" --jq '.head_sha+" "+.conclusion' | grep -Fx 'b0a82c9506a49c65a2b01d0a97d1c266c5118e2f success'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16073964212" --jq '.id|tostring' | grep -Fx '16073964212'
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/16073964212/zip" > "$RUNNER_TEMP/candidate-evidence.zip"
+          python scripts/verify_candidate_evidence.py "$RUNNER_TEMP/candidate-evidence.zip" docs/evidence/candidate-20261207.json | tee "$RUNNER_TEMP/evidence-verification.json"
+          cat "$RUNNER_TEMP/evidence-verification.json" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify tamper detection fixtures
+        run: python -m unittest discover -s tests -p test_candidate_evidence_archive.py -v
