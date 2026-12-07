@@ -4,7 +4,7 @@ from scripts.evaluate_external_validation import workflow,buyer,judge,read_rows,
 def pair(i, failure=False, improvement=True):
     rows=[]
     for name,t in (("baseline",100),("fex",70 if improvement else 105)):
-        row={"participant_code":str(i),"comparator":"manual-test-fixture","case_pack":"A" if name=="baseline" else "B",
+        row={"participant_code":str(i),"comparator":"manual-test-fixture","case_pack":"A" if (name=="baseline")==(i%4<2) else "B",
              "sequence":"AB" if i%2==0 else "BA","workflow":name,"tool_revision":"fixture-"+name,
              "elapsed_seconds":str(t),"timeout_seconds":"120","interruption_reason":"","exclusion_reason":""}
         row.update({k:"1" for k in METRICS})
@@ -21,6 +21,13 @@ class EvaluationTests(unittest.TestCase):
         r=workflow([x for i in range(20) for x in pair(i)])["comparators"][0]
         self.assertEqual(r["gate"],"PASS_PILOT")
         self.assertAlmostEqual(r["median_paired_time_reduction_percent"],30)
+    def test_case_pack_confounding_blocks(self):
+        rows=[x for i in range(20) for x in pair(i)]
+        for row in rows:
+            row["case_pack"]="A" if row["workflow"]=="baseline" else "B"
+        result=workflow(rows)["comparators"][0]
+        self.assertFalse(result["balanced_case_allocation"])
+        self.assertEqual(result["gate"],"INSUFFICIENT_DESIGN")
     def test_failed_integrity_blocks(self):
         r=workflow([x for i in range(20) for x in pair(i,failure=i==0)])["comparators"][0]
         self.assertEqual(r["gate"],"FAIL_PILOT")

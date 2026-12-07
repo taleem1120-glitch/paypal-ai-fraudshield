@@ -76,6 +76,7 @@ def workflow(rows):
     for comparator,people in sorted(groups.items()):
         reductions=[]; base_completed=fex_completed=integrity_failures=0
         sequences=Counter(); timeouts=set(); versions=defaultdict(set)
+        allocations=Counter(); packs=set()
         for pair in people.values():
             if set(pair)!={"baseline","fex"}:
                 raise ValueError("incomplete paired observations")
@@ -84,6 +85,8 @@ def workflow(rows):
             if a["sequence"]!=b["sequence"] or a["case_pack"]==b["case_pack"] or al!=bl:
                 raise ValueError("inconsistent crossover pair")
             sequences[a["sequence"]]+=1
+            packs.update((a["case_pack"],b["case_pack"]))
+            allocations[(a["sequence"],a["case_pack"])]+=1
             timeouts.add(al)
             versions["baseline"].add(a["tool_revision"]); versions["fex"].add(b["tool_revision"])
             base_completed+=af["completed"];fex_completed+=bf["completed"]
@@ -96,9 +99,10 @@ def workflow(rows):
             raise ValueError("mixed versions or timeout within comparator")
         n=len(reductions); med=statistics.median(reductions)
         ci=interval(reductions) if n>=20 else None
-        sufficient=n>=20 and abs(sequences["AB"]-sequences["BA"])<=1
+        balanced=(len(packs)==2 and max(allocations[(seq,pack)] for seq in ("AB","BA") for pack in packs)-min(allocations[(seq,pack)] for seq in ("AB","BA") for pack in packs)<=1)
+        sufficient=n>=20 and balanced
         passed=sufficient and med>=20 and ci[0]>0 and integrity_failures==0 and fex_completed>=base_completed
-        reports.append({"comparator":comparator,"pairs":n,"sequence_counts":dict(sequences),
+        reports.append({"comparator":comparator,"pairs":n,"sequence_counts":dict(sequences),"balanced_case_allocation":balanced,
                         "median_paired_time_reduction_percent":med,"bootstrap_95_percent_interval":ci,
                         "baseline_completed":base_completed,"fex_completed":fex_completed,
                         "fex_integrity_failures":integrity_failures,
