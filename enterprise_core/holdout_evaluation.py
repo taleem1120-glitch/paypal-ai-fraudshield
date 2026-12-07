@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from uuid import UUID
 
-from .api import TransactionInput, assess
+from .transaction_policy import TransactionInput, assess
 from evaluation import evaluate_labeled_predictions
 
 MAX_BYTES = 10 * 1024 * 1024

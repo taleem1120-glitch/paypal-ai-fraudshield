@@ -9,6 +9,7 @@ on:
   pull_request:
     branches:
       - main
+      - enterprise/fraudshield-enterprise-x-foundation
 
 permissions:
   contents: read
@@ -104,7 +105,7 @@ jobs:
         run: python -m pip check
 
       - name: Start packaged evidence API against the migrated database
-        if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
+        if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && (github.base_ref == 'enterprise/fraudshield-enterprise-x-foundation' || startsWith(github.head_ref, 'enterprise/')))
         env:
           FRAUDSHIELD_DATABASE_URL: postgresql+psycopg://fraudshield_app:fraudshield_test_password@127.0.0.1:5432/fraudshield_test
           FRAUDSHIELD_AUTH0_DOMAIN: pilot.invalid
@@ -138,7 +139,7 @@ jobs:
           exit 1
 
       - name: Scan packaged evidence API image
-        if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
+        if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && (github.base_ref == 'enterprise/fraudshield-enterprise-x-foundation' || startsWith(github.head_ref, 'enterprise/')))
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: fraudshield-evidence
@@ -150,7 +151,7 @@ jobs:
           vuln-type: os,library
 
       - name: Preserve candidate security evidence
-        if: always() && (startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/')))
+        if: always() && (startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && (github.base_ref == 'enterprise/fraudshield-enterprise-x-foundation' || startsWith(github.head_ref, 'enterprise/'))))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fraudshield-security-evidence-${{ github.run_id }}-${{ github.run_attempt }}
