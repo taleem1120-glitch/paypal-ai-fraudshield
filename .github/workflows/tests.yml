@@ -6,6 +6,7 @@ on:
       - main
       - phase-1-fraudshield-hardening
       - enterprise/fraudshield-enterprise-x-foundation
+      - enterprise/neon-integrity-validation-20261205
   pull_request:
     branches:
       - main
