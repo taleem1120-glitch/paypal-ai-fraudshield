@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from .api import TransactionInput, assess
+from .transaction_policy import TransactionInput, assess
 from .holdout_evaluation import MAX_BYTES
 
 
