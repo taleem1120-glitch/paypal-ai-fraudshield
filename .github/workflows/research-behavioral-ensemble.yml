@@ -1,0 +1,35 @@
+name: Behavioral ensemble candidate gate
+on:
+  push:
+    branches: [research/fex-risk-validation-20261205]
+    paths: ['research/behavioral_ensemble.py','research/test_behavioral_ensemble.py','.github/workflows/research-behavioral-ensemble.yml']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PYTHONPATH: .
+      OMP_NUM_THREADS: '2'
+      OPENBLAS_NUM_THREADS: '2'
+      MKL_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - run: python -m pip install numpy==2.2.6 scipy==1.15.3 scikit-learn==1.6.1 joblib==1.4.2 threadpoolctl==3.6.0
+      - run: python -m unittest -v research.test_behavioral_ensemble research.test_behavioral_robust
+      - run: |
+          python research/behavioral_ensemble.py evidence/report.json
+          git rev-parse HEAD > evidence/revision.txt
+          cat evidence/report.json >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: behavioral-ensemble-research
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: error
