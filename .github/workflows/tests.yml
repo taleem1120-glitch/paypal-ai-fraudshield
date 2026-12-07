@@ -106,7 +106,7 @@ jobs:
         run: python -m pip check
 
       - name: Start packaged evidence API against the migrated database
-        if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
+        if: startsWith(github.ref, 'refs/heads/enterprise/') || github.ref == 'refs/heads/integration/fex-commercial-candidate-20261207' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
         env:
           FRAUDSHIELD_DATABASE_URL: postgresql+psycopg://fraudshield_app:fraudshield_test_password@127.0.0.1:5432/fraudshield_test
           FRAUDSHIELD_AUTH0_DOMAIN: pilot.invalid
@@ -116,7 +116,10 @@ jobs:
           FRAUDSHIELD_DEFAULT_TENANT_ID: 00000000-0000-4000-8000-000000000001
         run: |
           set -eu
-          docker build -f deploy/evidence.Dockerfile -t fraudshield-evidence .
+          git rev-parse HEAD > "$RUNNER_TEMP/fraudshield-candidate-revision.txt"
+          docker build -f deploy/evidence.Dockerfile --label "org.opencontainers.image.revision=$GITHUB_SHA" -t fraudshield-evidence .
+          test "$(docker inspect --format='{{index .Config.Labels "org.opencontainers.image.revision"}}' fraudshield-evidence)" = "$GITHUB_SHA"
+          docker inspect --format='{{.Id}}' fraudshield-evidence > "$RUNNER_TEMP/fraudshield-image-id.txt"
           container=$(docker run -d --network host --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL --security-opt no-new-privileges -e PORT=8731 \
             -e FRAUDSHIELD_DATABASE_URL -e FRAUDSHIELD_AUTH0_DOMAIN \
             -e FRAUDSHIELD_AUTH0_API_AUDIENCE -e FRAUDSHIELD_AUTH0_ORGANIZATION \
@@ -140,7 +143,7 @@ jobs:
           exit 1
 
       - name: Scan packaged evidence API image
-        if: startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
+        if: startsWith(github.ref, 'refs/heads/enterprise/') || github.ref == 'refs/heads/integration/fex-commercial-candidate-20261207' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: fraudshield-evidence
@@ -152,12 +155,14 @@ jobs:
           vuln-type: os,library
 
       - name: Preserve candidate security evidence
-        if: always() && (startsWith(github.ref, 'refs/heads/enterprise/') || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/')))
+        if: always() && (startsWith(github.ref, 'refs/heads/enterprise/') || github.ref == 'refs/heads/integration/fex-commercial-candidate-20261207' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/')))
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: fraudshield-security-evidence-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             fraudshield-trivy.json
             ${{ runner.temp }}/fraudshield-openapi.json
-          if-no-files-found: warn
+            ${{ runner.temp }}/fraudshield-candidate-revision.txt
+            ${{ runner.temp }}/fraudshield-image-id.txt
+          if-no-files-found: error
           retention-days: 30
