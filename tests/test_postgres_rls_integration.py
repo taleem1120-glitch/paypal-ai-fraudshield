@@ -364,6 +364,103 @@ class PostgreSQLRLSTests(unittest.TestCase):
             "scope":"synthetic local PostgreSQL service calls; not HTTP or production SLA"
         },sort_keys=True),flush=True)
 
+    def test_multitenant_repeated_load_preserves_isolation_and_receipts(self):
+        """Bounded synthetic workload on disposable PostgreSQL, not an HTTP SLA."""
+        from concurrent.futures import ThreadPoolExecutor
+        from hashlib import sha256
+        from math import ceil
+        from time import perf_counter
+        import json
+        import random
+        from audit_reporting import create_audit_report, export_audit_json
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+
+        subject_b = "integration-user-" + str(uuid4())
+        with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO tenant_memberships (id, tenant_id, subject_id, role, active) "
+                "VALUES (%s, %s, %s, %s, true)",
+                (str(uuid4()), self.tenant_b, subject_b, "investigator"),
+            )
+        tenants = (self.tenant_a, self.tenant_b)
+        subjects = (self.subject, subject_b)
+        principals = [VerifiedPrincipal(subject, "test", "test") for subject in subjects]
+        case_ids = []
+        for tenant, subject in zip(tenants, subjects):
+            with Session(self.engine) as session, session.begin():
+                case_ids.append(create_case(session, tenant_id=tenant, actor_id=subject,
+                                            title="Synthetic multi-tenant load").id)
+        rng = random.Random(20261208)
+        expected = [{}, {}]
+        all_ms = []
+        wave_metrics = []
+        overall_start = perf_counter()
+
+        def submit(item):
+            index, key, raw = item
+            start = perf_counter()
+            with Session(self.engine) as session, session.begin():
+                session.execute(text("SET LOCAL statement_timeout = '10s'"))
+                receipt = evidence.record_transaction(session, principals[index], tenants[index],
+                                                      case_ids[index], key, raw)
+                self.assertEqual(receipt["sha256"], sha256(raw).hexdigest())
+                self.assertEqual(receipt["case_id"], case_ids[index])
+            return (perf_counter() - start) * 1000
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            for wave in range(8):
+                items = []
+                # Reuse the same request UUID across both tenants; bytes differ.
+                for _ in range(16):
+                    key = str(uuid4())
+                    for index in range(2):
+                        raw = export_audit_json(create_audit_report(
+                            {"Source": "Synthetic demonstration"}, 0, False, 0,
+                            "low", "review", [])).encode()
+                        expected[index][key] = raw
+                        items.append((index, key, raw))
+                work = items + list(items)
+                rng.shuffle(work)
+                start = perf_counter()
+                times = sorted(pool.map(submit, work))
+                seconds = perf_counter() - start
+                all_ms.extend(times)
+                wave_metrics.append({"wave": wave + 1, "requests": len(times),
+                                     "elapsed_seconds": round(seconds, 6),
+                                     "p95_ms": round(times[ceil(.95 * len(times)) - 1], 3)})
+                # Exercise cross-tenant read after every wave on pooled connections.
+                for index in range(2):
+                    other = 1 - index
+                    raw = next(iter(expected[other].values()))
+                    with self.assertRaises(LookupError):
+                        with Session(self.engine) as session, session.begin():
+                            evidence.retrieve(session, principals[index], tenants[index],
+                                              case_ids[other], sha256(raw).hexdigest())
+        total_seconds = perf_counter() - overall_start
+        self.assertEqual(len(all_ms), 512)
+        for index in range(2):
+            with Session(self.engine) as session, session.begin():
+                # Every original must still match, not just a sample.
+                for raw in expected[index].values():
+                    self.assertEqual(evidence.retrieve(
+                        session, principals[index], tenants[index], case_ids[index],
+                        sha256(raw).hexdigest()), raw)
+                self.assertEqual(session.scalar(text("SELECT count(*) FROM transaction_receipts")), 128)
+                self.assertEqual(session.scalar(text("SELECT count(*) FROM case_evidence")), 128)
+                self.assertEqual(session.scalar(text(
+                    "SELECT count(*) FROM audit_events WHERE event_type='evidence.preserved'")), 128)
+        ordered = sorted(all_ms)
+        print("FRAUDSHIELD_MULTITENANT_LOAD " + json.dumps({
+            "requests": len(ordered), "unique_per_tenant": 128, "tenants": 2,
+            "workers": 8, "waves": wave_metrics, "cross_tenant_denials": 16,
+            "originals_verified": 256, "elapsed_seconds": round(total_seconds, 6),
+            "p50_ms": round(ordered[ceil(.5 * len(ordered)) - 1], 3),
+            "p95_ms": round(ordered[ceil(.95 * len(ordered)) - 1], 3),
+            "max_ms": round(ordered[-1], 3),
+            "scope": "disposable PostgreSQL service calls; synthetic; not HTTP or production SLA"
+        }, sort_keys=True), flush=True)
+
     def test_runtime_engine_restart_preserves_receipts_and_custody(self):
         from audit_reporting import create_audit_report, export_audit_json
         from enterprise_core import evidence
