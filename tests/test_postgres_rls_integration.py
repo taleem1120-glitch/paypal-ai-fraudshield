@@ -323,6 +323,13 @@ class PostgreSQLRLSTests(unittest.TestCase):
             with Session(self.engine) as session, session.begin():
                 evidence.record_transaction(session, principal, self.tenant_a, case.id,
                                             request_id, changed)
+        # A caller may handle a conflict and still commit other work.
+        with Session(self.engine) as session, session.begin():
+            with self.assertRaises(evidence.RequestConflict):
+                evidence.record_transaction(session, principal, self.tenant_a, case.id,
+                                            request_id, changed)
+            self.assertEqual(evidence.record_transaction(session, principal, self.tenant_a,
+                             case.id, request_id, original), receipt)
         with Session(self.engine) as session, session.begin():
             self.assertEqual(evidence.retrieve(session, principal, self.tenant_a, case.id,
                                                receipt["sha256"]), original)

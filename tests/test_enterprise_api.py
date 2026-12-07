@@ -182,6 +182,39 @@ class EnterpriseAPITests(unittest.TestCase):
         result = self.api.get(f"/cases/{case_id}/evidence/{digest}",headers=headers)
         self.assertEqual(result.json()["transaction"]["amount"], "19.00")
 
+    def test_service_savepoint_conflict_and_outer_rollback(self):
+        from sqlalchemy import select, func
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+        from enterprise_core.models import CaseEvidence, TransactionReceipt, AuditEvent
+
+        case_id = self.api.post("/cases", headers=self.headers(),
+                                json={"title": "Savepoint regression"}).json()["case_id"]
+        principal = VerifiedPrincipal("alice", self.issuer, "case-api")
+        original = export_audit_json(create_audit_report({}, 0, False, 0, "low", "review", [])).encode()
+        changed = export_audit_json(create_audit_report({}, 1, False, 0, "low", "review", [])).encode()
+        request_id = str(uuid4())
+        engine = make_engine()
+        try:
+            with Session(engine) as session:
+                evidence.record_transaction(session, principal, self.tenant, case_id, request_id, original)
+                session.rollback()
+            with Session(engine) as session, session.begin():
+                self.assertEqual(session.scalar(select(func.count()).select_from(CaseEvidence)), 0)
+                self.assertEqual(session.scalar(select(func.count()).select_from(TransactionReceipt)), 0)
+                receipt = evidence.record_transaction(session, principal, self.tenant, case_id, request_id, original)
+            with Session(engine) as session, session.begin():
+                with self.assertRaises(evidence.RequestConflict):
+                    evidence.record_transaction(session, principal, self.tenant, case_id, request_id, changed)
+                self.assertEqual(evidence.record_transaction(session, principal, self.tenant, case_id, request_id, original), receipt)
+            with Session(engine) as session:
+                self.assertEqual(session.scalar(select(func.count()).select_from(CaseEvidence)), 1)
+                self.assertEqual(session.scalar(select(func.count()).select_from(TransactionReceipt)), 1)
+                self.assertEqual(session.scalar(select(func.count()).select_from(AuditEvent).where(
+                    AuditEvent.event_type == "evidence.preserved")), 1)
+        finally:
+            engine.dispose()
+
     def test_case_assignment_note_and_transition(self):
         headers = self.headers()
         case_id = self.api.post("/cases",headers=headers,json={"title":"Case A"}).json()["case_id"]
