@@ -1,0 +1,10 @@
+{
+  "schema": "fex-internal-evidence-v1",
+  "scope": "internal automated evidence; not independent audit or live identity acceptance",
+  "candidate": "b0a82c9506a49c65a2b01d0a97d1c266c5118e2f",
+  "run_id": 47854295514,
+  "artifact_id": 16073964212,
+  "archive_sha256": "e35900de3ebcf0e778902b0d48a2cd7ad15dbefcd426402510a4e4188cf7d16a",
+  "archive_bytes": 20140,
+  "expires_at": "2027-01-06T15:29:58Z"
+}
