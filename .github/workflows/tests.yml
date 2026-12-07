@@ -142,6 +142,68 @@ jobs:
           docker logs "$container"
           exit 1
 
+      - name: Verify signed-user-independent rejection at packaged HTTP boundary
+        if: github.ref == 'refs/heads/integration/fex-commercial-candidate-20261207'
+        env:
+          FRAUDSHIELD_DATABASE_URL: postgresql+psycopg://fraudshield_app:fraudshield_test_password@127.0.0.1:5432/fraudshield_test
+          FRAUDSHIELD_AUTH0_DOMAIN: pilot.invalid
+          FRAUDSHIELD_AUTH0_API_AUDIENCE: pilot-api
+          FRAUDSHIELD_AUTH0_ORGANIZATION: org_test
+          FRAUDSHIELD_OIDC_ISSUER: https://pilot.invalid/
+          FRAUDSHIELD_DEFAULT_TENANT_ID: 00000000-0000-4000-8000-000000000001
+          FRAUDSHIELD_FORGE_APP_ID: synthetic-app
+          FRAUDSHIELD_FORGE_INSTALLATION_ID: synthetic-jira-install
+          FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID: synthetic-confluence-install
+          FRAUDSHIELD_FORGE_ENVIRONMENT_ID: synthetic-environment
+          FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS: '{"synthetic-account":"synthetic-actor"}'
+          PG_SERVICE_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          state() {
+            docker exec "$PG_SERVICE_CONTAINER" psql -X -At -U postgres -d fraudshield_test -c "SELECT (SELECT count(*) FROM investigation_cases), (SELECT count(*) FROM case_evidence), (SELECT count(*) FROM audit_events), (SELECT count(*) FROM transaction_receipts)"
+          }
+          before=$(state)
+          container=$(docker run -d --network host --read-only --tmpfs /tmp:rw,noexec,nosuid,size=64m --cap-drop ALL --security-opt no-new-privileges -e PORT=8731 \
+            -e FRAUDSHIELD_DATABASE_URL -e FRAUDSHIELD_AUTH0_DOMAIN -e FRAUDSHIELD_AUTH0_API_AUDIENCE -e FRAUDSHIELD_AUTH0_ORGANIZATION -e FRAUDSHIELD_OIDC_ISSUER -e FRAUDSHIELD_DEFAULT_TENANT_ID \
+            -e FRAUDSHIELD_FORGE_APP_ID -e FRAUDSHIELD_FORGE_INSTALLATION_ID -e FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID -e FRAUDSHIELD_FORGE_ENVIRONMENT_ID -e FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS fraudshield-evidence)
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for attempt in $(seq 1 30); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8731/healthz >/dev/null; then break; fi
+            sleep 1
+          done
+          python3 - <<'PY' | tee "$RUNNER_TEMP/fraudshield-http-boundary.txt"
+          import http.client, json
+          case = "00000000-0000-4000-8000-000000000002"
+          receipt = f"/forge/cases/{case}/receipts/" + "0"*64
+          checks = [
+              ("GET","/healthz",[],200),
+              ("GET","/cases",[],401),
+              ("POST","/forge/cases/pilot",[],401),
+              ("GET",f"/forge/cases/{case}/receipts",[],401),
+              ("POST",receipt+"/verify",[],401),
+              ("POST",receipt+"/report-verify",[],401),
+              ("POST",receipt+"/verify",[("Authorization","Bearer malformed")],401),
+              ("GET","/cases",[("Authorization","Bearer one"),("Authorization","Bearer two")],400),
+              ("POST","/forge/cases/pilot",[("Content-Length","1048577")],413),
+          ]
+          for method,path,headers,expected in checks:
+              connection = http.client.HTTPConnection("127.0.0.1",8731,timeout=5)
+              try:
+                  connection.putrequest(method,path)
+                  for key,value in headers: connection.putheader(key,value)
+                  connection.endheaders()
+                  response = connection.getresponse()
+                  body = response.read()
+                  assert response.status == expected, (method,path,response.status,expected)
+                  assert response.getheader("Cache-Control") == "no-store"
+                  assert response.getheader("X-Content-Type-Options") == "nosniff"
+                  if path == "/healthz": assert json.loads(body)=={"status":"ok"}
+                  print(method,path,expected,"PASS")
+              finally: connection.close()
+          PY
+          test "$(state)" = "$before"
+          echo "No database row count changes from rejected requests." | tee -a "$RUNNER_TEMP/fraudshield-http-boundary.txt"
+
       - name: Scan packaged evidence API image
         if: startsWith(github.ref, 'refs/heads/enterprise/') || github.ref == 'refs/heads/integration/fex-commercial-candidate-20261207' || (github.event_name == 'pull_request' && startsWith(github.head_ref, 'enterprise/'))
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -164,5 +226,6 @@ jobs:
             ${{ runner.temp }}/fraudshield-openapi.json
             ${{ runner.temp }}/fraudshield-candidate-revision.txt
             ${{ runner.temp }}/fraudshield-image-id.txt
+            ${{ runner.temp }}/fraudshield-http-boundary.txt
           if-no-files-found: error
           retention-days: 30
