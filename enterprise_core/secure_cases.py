@@ -77,12 +77,17 @@ def assign_case(session, *, principal, tenant_id, case_id, assignee):
     case = cases.get_case(session, tenant_id=ctx.tenant_id, case_id=case_id)
     if case is None:
         raise LookupError("Case unavailable.")
+    # PostgreSQL row-locking SELECT requires UPDATE privileges even for FOR SHARE.
+    # Memberships are deliberately read-only to the runtime role. Assignment is
+    # routing metadata, never a permission grant; membership is checked afresh
+    # on subsequent access. A concurrent administrative revocation can leave a
+    # stale assignee, but must not authorize that user to access the case.
     membership = session.scalar(select(TenantMembership).where(
         TenantMembership.tenant_id == ctx.tenant_id,
         TenantMembership.subject_id == assignee,
         TenantMembership.active.is_(True),
         TenantMembership.role.in_(("investigator", "tenant_admin")),
-    ).with_for_update(read=True))
+    ))
     if membership is None:
         raise ValueError("Assignee unavailable.")
     if case.assigned_subject != membership.subject_id:
