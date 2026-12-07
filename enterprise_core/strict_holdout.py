@@ -11,7 +11,7 @@ from pathlib import Path
 from uuid import UUID
 
 from .holdout_evaluation import MAX_BYTES, _utc, evaluate
-from .api import TransactionInput, assess
+from .transaction_policy import TransactionInput, assess
 from .group_uncertainty import paired_group_uncertainty
 
 FIELDS = {"id", "group_id", "observed_at", "features_available_at",
