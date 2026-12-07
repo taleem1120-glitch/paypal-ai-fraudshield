@@ -78,3 +78,15 @@ class StrictHoldoutTests(unittest.TestCase):
         result = self.evaluate(raw=(json.dumps(self.row) + "\n" + json.dumps(other)).encode())
         self.assertEqual(result["protocol_checks"]["holdout_group_count"], 1)
         self.assertEqual(result["overall"]["policy"]["total"], 2)
+
+    def test_group_uncertainty_integrated(self):
+        rows = [dict(self.row, id=uid(i + 100), group_id=uid(i + 200),
+                     label=(i % 2 == 0), transaction={"amount": "100", "currency": "USD",
+                     "country_mismatch": True, "new_account": True, "unusual_activity": True})
+                for i in range(20)]
+        result = self.evaluate(raw="\n".join(map(json.dumps, rows)).encode())
+        comparison = result["group_aware_comparison"]
+        self.assertEqual(comparison["groups"], 20)
+        self.assertEqual(comparison["recall_difference_interval"], [1.0, 1.0])
+        self.assertEqual(comparison["false_alert_rate_difference_interval"], [1.0, 1.0])
+        self.assertEqual(result["row_level_wilson_assumption"], "independent_rows_not_established")
