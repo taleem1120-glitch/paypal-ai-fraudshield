@@ -1,0 +1,22 @@
+name: External validation protocol regression
+on:
+  push:
+    branches: [research/fex-competitive-validation-20261207]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check analysis logic using fictional test fixtures only
+        run: python -m unittest discover -s tests -p test_external_validation.py -v
+      - name: Verify empty study inputs do not yield claims
+        run: |
+          set -eu
+          for kind in workflow-study buyer-study mock-judge; do
+            python scripts/evaluate_external_validation.py "$kind" "docs/validation/$kind-template.csv"
+          done
