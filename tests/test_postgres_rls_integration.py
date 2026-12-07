@@ -81,6 +81,61 @@ class PostgreSQLRLSTests(unittest.TestCase):
                 (self.tenant_a, self.tenant_b),
             )
 
+    def test_case_assignment_under_read_only_membership_grants(self):
+        from enterprise_core import secure_cases
+        from enterprise_core.authentication import VerifiedPrincipal
+        from enterprise_core.deployment import validate_runtime_database
+
+        validate_runtime_database(self.engine)
+        assignee = "assignee-" + str(uuid4())
+        outsider = "outsider-" + str(uuid4())
+        viewer = "viewer-" + str(uuid4())
+        with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
+            for tenant, subject, role in (
+                (self.tenant_a, assignee, "investigator"),
+                (self.tenant_b, outsider, "investigator"),
+                (self.tenant_a, viewer, "viewer"),
+            ):
+                conn.execute(
+                    "INSERT INTO tenant_memberships (id, tenant_id, subject_id, role, active) "
+                    "VALUES (%s, %s, %s, %s, true)",
+                    (str(uuid4()), tenant, subject, role),
+                )
+        principal = VerifiedPrincipal(self.subject, "test", "test")
+        assigned_principal = VerifiedPrincipal(assignee, "test", "test")
+        with Session(self.engine) as session, session.begin():
+            case_id = secure_cases.create_case(
+                session, principal=principal, tenant_id=self.tenant_a,
+                title="Read-only membership assignment").id
+        for _ in range(2):
+            with Session(self.engine) as session, session.begin():
+                self.assertEqual(secure_cases.assign_case(
+                    session, principal=principal, tenant_id=self.tenant_a,
+                    case_id=case_id, assignee=assignee), assignee)
+        for invalid in (outsider, viewer, "unprovisioned"):
+            with self.assertRaises(ValueError):
+                with Session(self.engine) as session, session.begin():
+                    secure_cases.assign_case(session, principal=principal,
+                        tenant_id=self.tenant_a, case_id=case_id, assignee=invalid)
+        with Session(self.engine) as session, session.begin():
+            self.assertEqual(secure_cases.get_case(session, principal=assigned_principal,
+                tenant_id=self.tenant_a, case_id=case_id).assigned_subject, assignee)
+            events = secure_cases.list_case_events(session, principal=principal,
+                tenant_id=self.tenant_a, case_id=case_id)
+            self.assertEqual(sum(event.event_type == "case.assigned" for event in events), 1)
+        with psycopg.connect(ADMIN_URL, autocommit=True) as conn:
+            conn.execute("UPDATE tenant_memberships SET active=false WHERE tenant_id=%s AND subject_id=%s",
+                         (self.tenant_a, assignee))
+        with self.assertRaises(AuthorizationDenied):
+            with Session(self.engine) as session, session.begin():
+                secure_cases.get_case(session, principal=assigned_principal,
+                    tenant_id=self.tenant_a, case_id=case_id)
+        with self.assertRaises(ValueError):
+            with Session(self.engine) as session, session.begin():
+                secure_cases.assign_case(session, principal=principal,
+                    tenant_id=self.tenant_a, case_id=case_id, assignee=assignee)
+        validate_runtime_database(self.engine)
+
     def test_hosted_runtime_accepts_restricted_role_and_refuses_owner(self):
         from enterprise_core.deployment import validate_runtime_database
         validate_runtime_database(self.engine)
