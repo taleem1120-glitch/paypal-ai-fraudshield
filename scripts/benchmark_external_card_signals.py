@@ -15,7 +15,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from enterprise_core.api import TransactionInput, assess
+from enterprise_core.transaction_policy import TransactionInput, assess
 
 DATA_SHA256 = "f58c474e9aef1b0b02df9da2b78dccc62f99371daca1f73a8d5bb63f3793d3ab"
 FEATURES = ("amount", "distance_from_home_km", "is_foreign", "new_device", "txns_last_24h")
