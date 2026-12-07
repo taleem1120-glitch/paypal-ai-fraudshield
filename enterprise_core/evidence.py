@@ -8,7 +8,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from audit_verification import verify_uploaded_audit
 from . import cases
-from .models import AuditEvent, CaseEvidence, TransactionReceipt
+from .models import AuditEvent, CaseEvidence, InvestigationCase, TransactionReceipt
 from .secure_cases import require_context
 
 
@@ -81,33 +81,38 @@ class RequestConflict(ValueError):
 def record_transaction(session, principal, tenant_id, case_id, request_id, raw):
     """Read immutable retries without writes; keep new evidence and receipts atomic."""
     ctx = require_context(session, principal, tenant_id, "evidence.write")
-    case = cases.get_case(session, tenant_id=ctx.tenant_id, case_id=case_id)
-    if case is None:
-        raise LookupError("Case unavailable.")
-    if not verify_uploaded_audit(raw)[0]:
-        raise ValueError("Audit integrity check failed.")
-    digest = hashlib.sha256(raw).hexdigest()
-    key = {"tenant_id": ctx.tenant_id, "case_id": case.id, "request_id": request_id}
-    # A persisted receipt is immutable. Join its retained original rather than
-    # returning an unverified digest or writing a duplicate custody event.
+    case_id = cases._uuid(case_id, "case_id")
+    # The authorization boundary above has already established transaction-local
+    # PostgreSQL RLS. Explicit tenant filters also protect the SQLite path.
+    # Start from the case so a missing receipt is distinct from a missing case.
     existing = session.execute(
-        select(TransactionReceipt.digest, CaseEvidence.payload)
+        select(InvestigationCase.id, TransactionReceipt.digest, CaseEvidence.payload)
+        .select_from(InvestigationCase)
+        .outerjoin(TransactionReceipt,
+                   (TransactionReceipt.tenant_id == InvestigationCase.tenant_id)
+                   & (TransactionReceipt.case_id == InvestigationCase.id)
+                   & (TransactionReceipt.request_id == request_id))
         .outerjoin(CaseEvidence, (CaseEvidence.tenant_id == TransactionReceipt.tenant_id)
                    & (CaseEvidence.case_id == TransactionReceipt.case_id)
                    & (CaseEvidence.digest == TransactionReceipt.digest))
-        .where(TransactionReceipt.tenant_id == key["tenant_id"],
-               TransactionReceipt.case_id == key["case_id"],
-               TransactionReceipt.request_id == request_id)
+        .where(InvestigationCase.tenant_id == ctx.tenant_id,
+               InvestigationCase.id == case_id)
     ).one_or_none()
-    if existing is not None:
-        stored_digest, payload = existing
+    if existing is None:
+        raise LookupError("Case unavailable.")
+    case_id, stored_digest, payload = existing
+    if not verify_uploaded_audit(raw)[0]:
+        raise ValueError("Audit integrity check failed.")
+    digest = hashlib.sha256(raw).hexdigest()
+    key = {"tenant_id": ctx.tenant_id, "case_id": case_id, "request_id": request_id}
+    if stored_digest is not None:
         if payload is None or hashlib.sha256(payload).hexdigest() != stored_digest:
             raise EvidenceIntegrityError("Stored evidence integrity check failed.")
         if stored_digest != digest:
             raise RequestConflict("Transaction key conflict.")
         if payload != raw:
             raise EvidenceIntegrityError("Stored evidence integrity check failed.")
-        return {"schema": "fraudshield-receipt-v1", "case_id": case.id, "sha256": digest}
+        return {"schema": "fraudshield-receipt-v1", "case_id": case_id, "sha256": digest}
 
     connection = session.connection()
     # SQLite legacy transaction mode requires a real outer transaction.
@@ -115,7 +120,7 @@ def record_transaction(session, principal, tenant_id, case_id, request_id, raw):
         connection.exec_driver_sql("BEGIN")
     # A concurrent insert may win after the initial read; retain the savepoint.
     with session.begin_nested():
-        receipt = _preserve_validated(session, ctx, case.id, raw, digest)
+        receipt = _preserve_validated(session, ctx, case_id, raw, digest)
         insert = {"postgresql": pg_insert, "sqlite": sqlite_insert}[session.get_bind().dialect.name]
         stmt = insert(TransactionReceipt).values(**key, digest=digest)
         inserted_digest = session.scalar(

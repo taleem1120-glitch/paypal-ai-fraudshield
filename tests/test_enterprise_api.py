@@ -245,6 +245,37 @@ class EnterpriseAPITests(unittest.TestCase):
         finally:
             engine.dispose()
 
+    def test_transaction_case_lookup_and_receipt_query_share_tenant_scope(self):
+        from sqlalchemy import event
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+
+        case_id = self.api.post("/cases", headers=self.headers(),
+                                json={"title": "Scoped lookup"}).json()["case_id"]
+        principal = VerifiedPrincipal("alice", self.issuer, "case-api")
+        raw = export_audit_json(create_audit_report({}, 0, False, 0, "low", "review", [])).encode()
+        request_id = str(uuid4())
+        engine = make_engine()
+        statements = []
+        def capture(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement.lower())
+        try:
+            with Session(engine) as session, session.begin():
+                expected = evidence.record_transaction(session, principal, self.tenant, case_id, request_id, raw)
+            event.listen(engine, "before_cursor_execute", capture)
+            with Session(engine) as session, session.begin():
+                self.assertEqual(evidence.record_transaction(session, principal, self.tenant, case_id,
+                                                              request_id, raw), expected)
+            reads = [s for s in statements if s.lstrip().startswith("select")]
+            self.assertEqual(len(reads), 2, reads)
+            self.assertIn("left outer join transaction_receipts", reads[1])
+            self.assertIn("left outer join case_evidence", reads[1])
+            with Session(engine) as session, session.begin():
+                with self.assertRaises(LookupError):
+                    evidence.record_transaction(session, principal, self.tenant, str(uuid4()), request_id, raw)
+        finally:
+            engine.dispose()
+
     def test_case_assignment_note_and_transition(self):
         headers = self.headers()
         case_id = self.api.post("/cases",headers=headers,json={"title":"Case A"}).json()["case_id"]
