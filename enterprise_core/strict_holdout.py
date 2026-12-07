@@ -4,12 +4,15 @@ No group IDs, row IDs or raw evidence are included in the report.
 """
 import argparse
 from datetime import timedelta
+from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
 from uuid import UUID
 
 from .holdout_evaluation import MAX_BYTES, _utc, evaluate
+from .api import TransactionInput, assess
+from .group_uncertainty import paired_group_uncertainty
 
 FIELDS = {"id", "group_id", "observed_at", "features_available_at",
           "label_finalized_at", "label", "transaction"}
@@ -70,6 +73,7 @@ def evaluate_strict(raw, development_groups, *, cutoff, as_of,
     holdout_groups = set()
     seen = set()
     normalized = []
+    paired = {}
     for number, line in enumerate(raw.splitlines(), 1):
         try:
             row = _load(line)
@@ -89,6 +93,11 @@ def evaluate_strict(raw, development_groups, *, cutoff, as_of,
                 raise ValueError("Insufficient outcome maturity")
             if type(row["label"]) is not bool:
                 raise ValueError("Invalid label")
+            tx = TransactionInput.model_validate(row["transaction"])
+            assessment = assess(tx)
+            flag = None if assessment["rule_score"] is None else assessment["risk_band"] == "high"
+            baseline = None if flag is None else Decimal(tx.amount) > Decimal("1000")
+            paired.setdefault(str(group), []).append((row["label"], flag, baseline))
             normalized.append(json.dumps({
                 "id": str(identifier), "observed_at": observed.isoformat(),
                 "label": row["label"], "transaction": row["transaction"],
@@ -102,7 +111,9 @@ def evaluate_strict(raw, development_groups, *, cutoff, as_of,
     result = evaluate(("\n".join(normalized)).encode(), cutoff, provenance=provenance)
     result["normalized_dataset_sha256"] = result["dataset_sha256"]
     result["dataset_sha256"] = hashlib.sha256(raw).hexdigest()
-    result["protocol"] = "declared-temporal-group-maturity-v1"
+    result["protocol"] = "declared-temporal-group-maturity-v2"
+    result["row_level_wilson_assumption"] = "independent_rows_not_established"
+    result["group_aware_comparison"] = paired_group_uncertainty(paired)
     result["protocol_checks"] = {
         "development_groups_sha256": hashlib.sha256(development_groups).hexdigest(),
         "development_group_count": len(dev),
