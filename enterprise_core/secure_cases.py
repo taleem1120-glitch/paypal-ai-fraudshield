@@ -74,7 +74,7 @@ def record_note(session, *, principal, tenant_id, case_id, note):
 
 def assign_case(session, *, principal, tenant_id, case_id, assignee):
     ctx = require_context(session, principal, tenant_id, "cases.update_status")
-    case = cases.get_case(session, tenant_id=ctx.tenant_id, case_id=case_id)
+    case = cases.get_case(session, tenant_id=ctx.tenant_id, case_id=case_id, for_update=True)
     if case is None:
         raise LookupError("Case unavailable.")
     # PostgreSQL row-locking SELECT requires UPDATE privileges even for FOR SHARE.

@@ -60,14 +60,20 @@ def create_case(session: Session, *, tenant_id, actor_id, title, description="")
     return case
 
 
-def get_case(session: Session, *, tenant_id, case_id):
+def get_case(session: Session, *, tenant_id, case_id, for_update=False):
     tenant_id = _uuid(tenant_id, "tenant_id")
     _set_tenant_context(session, tenant_id)
     case_id = _uuid(case_id, "case_id")
-    return session.scalar(select(InvestigationCase).where(
+    statement = select(InvestigationCase).where(
         InvestigationCase.tenant_id == tenant_id,
         InvestigationCase.id == case_id,
-    ))
+    )
+    if for_update:
+        # Serialize status and assignment writes on the case, never on the
+        # read-only membership table. Refresh any identity-map instance after
+        # acquiring the lock so audit events describe the committed prior state.
+        statement = statement.with_for_update().execution_options(populate_existing=True)
+    return session.scalar(statement)
 
 
 def list_cases(session: Session, *, tenant_id, limit=50, offset=0):
@@ -89,7 +95,7 @@ def transition_case(session: Session, *, tenant_id, actor_id, case_id, new_statu
     tenant_id = _uuid(tenant_id, "tenant_id")
     _set_tenant_context(session, tenant_id)
     actor_id = _required_text(actor_id, "actor_id", 128)
-    case = get_case(session, tenant_id=tenant_id, case_id=case_id)
+    case = get_case(session, tenant_id=tenant_id, case_id=case_id, for_update=True)
     if case is None:
         return None
     if new_status not in ALLOWED_TRANSITIONS.get(case.status, set()):
