@@ -136,6 +136,62 @@ class PostgreSQLRLSTests(unittest.TestCase):
                     tenant_id=self.tenant_a, case_id=case_id, assignee=assignee)
         validate_runtime_database(self.engine)
 
+    def test_concurrent_case_mutations_preserve_single_audit_transition(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        from enterprise_core import secure_cases
+        from enterprise_core.authentication import VerifiedPrincipal
+
+        principal = VerifiedPrincipal(self.subject, "test", "test")
+        with Session(self.engine) as session, session.begin():
+            case_id = secure_cases.create_case(
+                session, principal=principal, tenant_id=self.tenant_a,
+                title="Concurrent mutation regression").id
+
+        def run_wave(operation):
+            barrier = Barrier(4)
+
+            def worker(_):
+                with Session(self.engine) as session, session.begin():
+                    session.execute(text("SET LOCAL statement_timeout = '10s'"))
+                    session.execute(text("SET LOCAL lock_timeout = '5s'"))
+                    barrier.wait(timeout=10)
+                    return operation(session)
+
+            with ThreadPoolExecutor(max_workers=4) as executor:
+                return list(executor.map(worker, range(4)))
+
+        def assign(session):
+            return secure_cases.assign_case(
+                session, principal=principal, tenant_id=self.tenant_a,
+                case_id=case_id, assignee=self.subject)
+
+        self.assertEqual(run_wave(assign), [self.subject] * 4)
+
+        def close(session):
+            try:
+                secure_cases.transition_case(
+                    session, principal=principal, tenant_id=self.tenant_a,
+                    case_id=case_id, new_status="closed")
+                return "closed"
+            except ValueError as exc:
+                if str(exc) != "Invalid case status transition.":
+                    raise
+                return "rejected"
+
+        outcomes = run_wave(close)
+        self.assertEqual(outcomes.count("closed"), 1)
+        self.assertEqual(outcomes.count("rejected"), 3)
+        with Session(self.engine) as session, session.begin():
+            case = secure_cases.get_case(session, principal=principal,
+                tenant_id=self.tenant_a, case_id=case_id)
+            self.assertEqual(case.status, "closed")
+            self.assertEqual(case.assigned_subject, self.subject)
+            events = secure_cases.list_case_events(session, principal=principal,
+                tenant_id=self.tenant_a, case_id=case_id)
+            self.assertEqual(sum(e.event_type == "case.assigned" for e in events), 1)
+            self.assertEqual(sum(e.event_type == "case.status_changed" for e in events), 1)
+
     def test_hosted_runtime_accepts_restricted_role_and_refuses_owner(self):
         from enterprise_core.deployment import validate_runtime_database
         validate_runtime_database(self.engine)
