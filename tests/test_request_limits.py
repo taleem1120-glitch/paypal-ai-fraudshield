@@ -41,6 +41,46 @@ class RequestLimitTests(unittest.IsolatedAsyncioTestCase):
         ]:
             self.assertEqual((await invoke(app, [b"abc"], headers))[0]["status"], status)
 
+    async def test_ambiguous_headers_rejected_without_reading_body(self):
+        app = BoundedRequestBody(echo)
+        for headers in [
+            [(b"authorization", b"Bearer test-a"), (b"Authorization", b"Bearer test-b")],
+            [(b"content-length", b"3"), (b"transfer-encoding", b"chunked")],
+            [(b"transfer-encoding", b"chunked"), (b"Transfer-Encoding", b"chunked")],
+        ]:
+            with self.subTest(headers=headers):
+                out = []
+                async def receive():
+                    self.fail("ambiguous request must not read the body")
+                async def send(msg):
+                    out.append(msg)
+                await app({"type":"http","headers":headers},receive,send)
+                self.assertEqual(out[0]["status"],400)
+                self.assertIn((b"cache-control",b"no-store"),out[0]["headers"])
+                self.assertEqual(app.inflight,0)
+
+    async def test_declared_overrun_rejected_before_more_chunks(self):
+        app = BoundedRequestBody(echo, max_bytes=10)
+        out = []
+        reads = 0
+        async def receive():
+            nonlocal reads
+            reads += 1
+            if reads > 1:
+                self.fail("overrun must reject immediately")
+            return {"type":"http.request","body":b"abcd","more_body":True}
+        async def send(msg):
+            out.append(msg)
+        await app({"type":"http","headers":[(b"content-length",b"3")]},receive,send)
+        self.assertEqual(out[0]["status"],400)
+        self.assertEqual(app.inflight,0)
+
+    async def test_unambiguous_chunked_body_is_supported(self):
+        app = BoundedRequestBody(echo)
+        out = await invoke(app,[b"a",b"bc"],[(b"transfer-encoding",b"chunked")])
+        self.assertEqual(out[0]["status"],200)
+        self.assertEqual(out[1]["body"],b"abc")
+
     async def test_capacity_and_timeout_release(self):
         app = BoundedRequestBody(echo, read_timeout=0.05, max_inflight=1)
         entered = asyncio.Event()

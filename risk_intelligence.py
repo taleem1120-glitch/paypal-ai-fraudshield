@@ -21,6 +21,11 @@ SCENARIOS = (
 )
 
 def explain(s):
+    # Reject truthy strings, integers and missing flags at the scoring boundary.
+    # Callers must handle unknown indicators explicitly before scoring.
+    if any(type(value) is not bool for value in
+           (s.country_mismatch, s.new_account, s.unusual_activity)):
+        raise ValueError("Indicators must be explicit booleans")
     try:
         amount = Decimal(str(s.amount_usd))
     except (InvalidOperation, TypeError, ValueError):

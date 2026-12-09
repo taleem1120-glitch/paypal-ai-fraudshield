@@ -14,7 +14,10 @@ class BoundedRequestBody:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        lengths = [v for k, v in scope.get("headers", []) if k.lower() == b"content-length"]
+        headers = scope.get("headers", [])
+        lengths = [v for k, v in headers if k.lower() == b"content-length"]
+        encodings = [v for k, v in headers if k.lower() == b"transfer-encoding"]
+        credentials = [v for k, v in headers if k.lower() == b"authorization"]
         async def reject(status, detail):
             body = json.dumps({"detail": detail}).encode("utf-8")
             await send({"type": "http.response.start", "status": status,
@@ -23,6 +26,12 @@ class BoundedRequestBody:
                                     (b"cache-control", b"no-store"),
                                     (b"x-content-type-options", b"nosniff")]})
             await send({"type": "http.response.body", "body": body})
+        # Reject ambiguous credentials/framing before reading any request bytes.
+        # The HTTP server/proxy must independently enforce wire-level framing.
+        if len(credentials) > 1:
+            return await reject(400, "Ambiguous authorization header.")
+        if len(encodings) > 1 or (encodings and lengths):
+            return await reject(400, "Ambiguous request framing.")
         if len(lengths) > 1 or (lengths and (
                 not lengths[0].isdigit() or len(lengths[0]) > 20)):
             return await reject(400, "Invalid content length.")
@@ -56,6 +65,8 @@ class BoundedRequestBody:
             chunk = message.get("body", b"")
             if len(body) + len(chunk) > self.max_bytes:
                 return await reject(413, "Request exceeds 1 MiB.")
+            if declared is not None and len(body) + len(chunk) > declared:
+                return await reject(400, "Invalid content length.")
             body.extend(chunk)
             if not message.get("more_body", False):
                 break

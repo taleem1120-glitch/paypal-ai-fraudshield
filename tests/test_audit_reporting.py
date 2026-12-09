@@ -65,6 +65,21 @@ class AuditReportingTests(unittest.TestCase):
         report["integrity"]["digest"] = "0" * 64
         self.assertFalse(verify_audit_report(report))
 
+    def test_malformed_digest_returns_false_without_exception(self):
+        for digest in ("ع" * 64, "g" * 64, "A" * 64, "0" * 63, None):
+            with self.subTest(digest=digest):
+                report = sample_report()
+                report["integrity"]["digest"] = digest
+                self.assertFalse(verify_audit_report(report))
+
+    def test_recursive_report_returns_false(self):
+        report = sample_report()
+        value = []
+        for _ in range(1200):
+            value = [value]
+        report["unexpected"] = value
+        self.assertFalse(verify_audit_report(report))
+
     def test_json_export(self):
         report = sample_report()
         exported = export_audit_json(report)
