@@ -23,14 +23,23 @@ if url.scheme != "https" or not url.hostname or url.username or url.password or 
 if url.hostname in ("localhost", "evidence.example.com") or url.hostname.endswith((".invalid", ".example")):
     raise SystemExit("A real hosted remote is required")
 PY
-# Confirm TLS, reachability and authentication before publishing a remote.
-status=$(curl --silent --show-error --max-time 15 --proto '=https' --output /dev/null --write-out '%{http_code}' "${FRAUDSHIELD_FORGE_REMOTE_URL%/}/cases")
-if [ "$status" != 401 ]; then
-    echo "Remote preflight failed: expected HTTP 401 without credentials."
-    exit 1
-fi
-curl --silent --show-error --fail --max-time 15 --max-filesize 1048576 --proto '=https' \
-    "${FRAUDSHIELD_FORGE_REMOTE_URL%/}/openapi.json" | python3 "$(dirname "$0")/check_forge_remote_contract.py"
+# Read-only boundary probes; do not inherit user curl configuration.
+origin="${FRAUDSHIELD_FORGE_REMOTE_URL%/}"
+sentinel="00000000-0000-4000-8000-000000000001"
+for route in "/cases" "/forge/cases/$sentinel/receipts"; do
+    for auth in "" "Authorization: Basic invalid"; do
+        headers=()
+        if [ -n "$auth" ]; then headers=(--header "$auth"); fi
+        status=$(curl -q --silent --show-error --max-time 15 --proto '=https' \
+            --output /dev/null --write-out '%{http_code}' "${headers[@]}" "$origin$route")
+        if [ "$status" != 401 ]; then
+            echo "Remote preflight failed: expected HTTP 401 at read boundary."
+            exit 1
+        fi
+    done
+done
+curl -q --silent --show-error --fail --max-time 15 --max-filesize 1048576 --proto '=https' \
+    "$origin/openapi.json" | python3 "$(dirname "$0")/check_forge_remote_contract.py"
 cd "$(dirname "$0")/../forge"
 npm ci --ignore-scripts --no-audit --no-fund
 npm test

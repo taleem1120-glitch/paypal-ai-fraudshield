@@ -12,12 +12,21 @@ REQUIRED = {
 }
 
 
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key")
+        result[key] = value
+    return result
+
+
 def main():
     raw = sys.stdin.buffer.read(MAX_SCHEMA_BYTES + 1)
     if len(raw) > MAX_SCHEMA_BYTES:
         sys.exit("Remote API description exceeds 1 MiB.")
     try:
-        schema = json.loads(raw)
+        schema = json.loads(raw, object_pairs_hook=unique_object)
     except (ValueError, RecursionError):
         sys.exit("Remote did not return a valid OpenAPI document.")
     if not isinstance(schema, dict) or not isinstance(schema.get("paths"), dict):
