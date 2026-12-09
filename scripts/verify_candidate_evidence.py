@@ -28,7 +28,24 @@ EXPECTED_HTTP = (
     "GET /cases 400 PASS", "POST /forge/cases/pilot 413 PASS",
 )
 
+def strict_json(raw):
+    def unique_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate JSON key")
+            result[key] = value
+        return result
+    def reject_constant(value):
+        raise ValueError("non-finite JSON constant")
+    try:
+        return json.loads(raw, object_pairs_hook=unique_pairs, parse_constant=reject_constant)
+    except RecursionError as exc:
+        raise ValueError("excessive JSON nesting") from exc
+
 def verify(archive, manifest):
+    if not isinstance(manifest, dict):
+        raise ValueError("invalid manifest object")
     if manifest.get("schema")!="fex-internal-evidence-v1":
         raise ValueError("unknown manifest schema")
     digest=manifest.get("archive_sha256")
@@ -72,21 +89,29 @@ def verify(archive, manifest):
         image=read(REQUIRED[1]).strip()
         if not image.startswith("sha256:") or not SHA.fullmatch(image[7:]):
             raise ValueError("invalid local image identity")
-        scan=json.loads(read(REQUIRED[2]))
+        scan=strict_json(read(REQUIRED[2]))
         if not isinstance(scan,dict) or not isinstance(scan.get("Results"),list) or not scan["Results"]:
             raise ValueError("missing scan results")
         findings=0
         for result in scan["Results"]:
             if not isinstance(result,dict):
                 raise ValueError("invalid scan result")
-            for item in result.get("Vulnerabilities") or []:
+            entries = result.get("Vulnerabilities")
+            if entries is None:
+                entries = []
+            if not isinstance(entries, list):
+                raise ValueError("invalid vulnerability list")
+            for item in entries:
                 if not isinstance(item,dict):
                     raise ValueError("invalid vulnerability entry")
-                if item.get("Severity") in ("HIGH","CRITICAL"):
+                severity = item.get("Severity")
+                if severity not in ("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL"):
+                    raise ValueError("invalid vulnerability severity")
+                if severity in ("HIGH","CRITICAL"):
                     findings+=1
         if findings:
             raise ValueError("high or critical findings in retained scan")
-        spec=json.loads(read(REQUIRED[3]))
+        spec=strict_json(read(REQUIRED[3]))
         if not isinstance(spec,dict) or not isinstance(spec.get("paths"),dict) or not spec["paths"]:
             raise ValueError("missing API contract")
         lines=read(REQUIRED[4]).splitlines()
@@ -106,6 +131,6 @@ def main():
         raw=f.read(65537)
     if len(raw)>65536:
         p.error("manifest exceeds size limit")
-    print(json.dumps(verify(a.archive,json.loads(raw)),indent=2))
+    print(json.dumps(verify(a.archive,strict_json(raw)),indent=2))
 if __name__=="__main__":
     main()
