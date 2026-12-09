@@ -6,6 +6,8 @@ def rule_score(amount, currency, country_mismatch=False, new_account=False, unus
     amount, currency = money(amount), currency_code(currency)
     if currency != "USD":
         raise ValueError("Scoring supports USD only; no exchange rate is assumed.")
+    if any(type(flag) is not bool for flag in (country_mismatch, new_account, unusual_activity)):
+        raise ValueError("Risk indicators must be explicit boolean values.")
     rules = [(amount > 1000, 25, "Large transaction amount"),
              (country_mismatch, 30, "Country mismatch"),
              (new_account, 20, "New customer account"),

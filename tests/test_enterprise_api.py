@@ -182,6 +182,100 @@ class EnterpriseAPITests(unittest.TestCase):
         result = self.api.get(f"/cases/{case_id}/evidence/{digest}",headers=headers)
         self.assertEqual(result.json()["transaction"]["amount"], "19.00")
 
+    def test_service_savepoint_conflict_and_outer_rollback(self):
+        from sqlalchemy import select, func
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+        from enterprise_core.models import CaseEvidence, TransactionReceipt, AuditEvent
+
+        case_id = self.api.post("/cases", headers=self.headers(),
+                                json={"title": "Savepoint regression"}).json()["case_id"]
+        principal = VerifiedPrincipal("alice", self.issuer, "case-api")
+        original = export_audit_json(create_audit_report({}, 0, False, 0, "low", "review", [])).encode()
+        changed = export_audit_json(create_audit_report({}, 1, False, 0, "low", "review", [])).encode()
+        request_id = str(uuid4())
+        engine = make_engine()
+        try:
+            with Session(engine) as session:
+                evidence.record_transaction(session, principal, self.tenant, case_id, request_id, original)
+                session.rollback()
+            with Session(engine) as session, session.begin():
+                self.assertEqual(session.scalar(select(func.count()).select_from(CaseEvidence)), 0)
+                self.assertEqual(session.scalar(select(func.count()).select_from(TransactionReceipt)), 0)
+                receipt = evidence.record_transaction(session, principal, self.tenant, case_id, request_id, original)
+            with Session(engine) as session, session.begin():
+                with self.assertRaises(evidence.RequestConflict):
+                    evidence.record_transaction(session, principal, self.tenant, case_id, request_id, changed)
+                self.assertEqual(evidence.record_transaction(session, principal, self.tenant, case_id, request_id, original), receipt)
+            with Session(engine) as session:
+                self.assertEqual(session.scalar(select(func.count()).select_from(CaseEvidence)), 1)
+                self.assertEqual(session.scalar(select(func.count()).select_from(TransactionReceipt)), 1)
+                self.assertEqual(session.scalar(select(func.count()).select_from(AuditEvent).where(
+                    AuditEvent.event_type == "evidence.preserved")), 1)
+        finally:
+            engine.dispose()
+
+    def test_persisted_receipt_retries_are_read_only(self):
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+        from enterprise_core.authorization import AuthorizationDenied
+
+        case_id = self.api.post("/cases", headers=self.headers(),
+                                json={"title": "Immutable retry"}).json()["case_id"]
+        principal = VerifiedPrincipal("alice", self.issuer, "case-api")
+        original = export_audit_json(create_audit_report({}, 0, False, 0, "low", "review", [])).encode()
+        changed = export_audit_json(create_audit_report({}, 1, False, 0, "low", "review", [])).encode()
+        request_id = str(uuid4())
+        engine = make_engine()
+        try:
+            with Session(engine) as session, session.begin():
+                receipt = evidence.record_transaction(session, principal, self.tenant, case_id, request_id, original)
+            with Session(engine) as session, session.begin():
+                with patch.object(session, "begin_nested", side_effect=AssertionError("Unexpected savepoint")), patch.object(
+                    evidence, "_preserve_validated", side_effect=AssertionError("Unexpected evidence write")):
+                    self.assertEqual(evidence.record_transaction(session, principal, self.tenant, case_id,
+                                                                  request_id, original), receipt)
+                    with self.assertRaises(evidence.RequestConflict):
+                        evidence.record_transaction(session, principal, self.tenant, case_id, request_id, changed)
+                    with self.assertRaises(ValueError):
+                        evidence.record_transaction(session, principal, self.tenant, case_id, request_id, b"{}")
+                    with self.assertRaises(AuthorizationDenied):
+                        evidence.record_transaction(session, VerifiedPrincipal("bob", self.issuer, "case-api"),
+                                                    self.tenant, case_id, request_id, original)
+        finally:
+            engine.dispose()
+
+    def test_transaction_case_lookup_and_receipt_query_share_tenant_scope(self):
+        from sqlalchemy import event
+        from enterprise_core import evidence
+        from enterprise_core.authentication import VerifiedPrincipal
+
+        case_id = self.api.post("/cases", headers=self.headers(),
+                                json={"title": "Scoped lookup"}).json()["case_id"]
+        principal = VerifiedPrincipal("alice", self.issuer, "case-api")
+        raw = export_audit_json(create_audit_report({}, 0, False, 0, "low", "review", [])).encode()
+        request_id = str(uuid4())
+        engine = make_engine()
+        statements = []
+        def capture(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement.lower())
+        try:
+            with Session(engine) as session, session.begin():
+                expected = evidence.record_transaction(session, principal, self.tenant, case_id, request_id, raw)
+            event.listen(engine, "before_cursor_execute", capture)
+            with Session(engine) as session, session.begin():
+                self.assertEqual(evidence.record_transaction(session, principal, self.tenant, case_id,
+                                                              request_id, raw), expected)
+            reads = [s for s in statements if s.lstrip().startswith("select")]
+            self.assertEqual(len(reads), 2, reads)
+            self.assertIn("left outer join transaction_receipts", reads[1])
+            self.assertIn("left outer join case_evidence", reads[1])
+            with Session(engine) as session, session.begin():
+                with self.assertRaises(LookupError):
+                    evidence.record_transaction(session, principal, self.tenant, str(uuid4()), request_id, raw)
+        finally:
+            engine.dispose()
+
     def test_case_assignment_note_and_transition(self):
         headers = self.headers()
         case_id = self.api.post("/cases",headers=headers,json={"title":"Case A"}).json()["case_id"]
@@ -288,6 +382,65 @@ class EnterpriseAPITests(unittest.TestCase):
                 membership.active = True
             self.corrupt_fixture(engine, case, receipt["sha256"], b"synthetic corruption")
             self.assertEqual(self.api.post(url,headers=invocation()).status_code,409)
+        finally:
+            engine.dispose()
+
+    def test_forge_distinct_investigators_and_unmapped_signed_actor(self):
+        from types import SimpleNamespace
+        from sqlalchemy import select
+        from enterprise_core.models import AuditEvent, CaseEvidence
+        engine = make_engine()
+        try:
+            with Session(engine) as session, session.begin():
+                session.add(TenantMembership(tenant_id=self.tenant, subject_id="carol",
+                                             role="investigator"))
+            bindings = {"account-a":"alice", "account-c":"carol", "account-b":"bob"}
+            self.enterContext(patch.dict(os.environ, {
+                "FRAUDSHIELD_FORGE_APP_ID":"test-app",
+                "FRAUDSHIELD_FORGE_INSTALLATION_ID":"installation",
+                "FRAUDSHIELD_FORGE_ENVIRONMENT_ID":"env",
+                "FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS":json.dumps(bindings),
+                "FRAUDSHIELD_PILOT_TENANT_ID":self.tenant,
+                "FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID":"confluence-install",
+            }))
+            keys = self.enterContext(patch("enterprise_core.forge_remote.forge_keys"))
+            keys.return_value.get_signing_key_from_jwt.return_value = SimpleNamespace(key=self.key.public_key())
+
+            def invocation(account, report=False, **changes):
+                now = int(time.time())
+                claims = {"iss":"forge/invocation-token","aud":"test-app","iat":now,
+                          "nbf":now,"exp":now+60,"principal":account,
+                          "app":{"id":"test-app","installationId":"confluence-install" if report else "installation",
+                                 "environment":{"id":"env"},"module":{"key":"fraudshield-evidence-report" if report else "fraudshield-case-receipt"}}}
+                return {"Authorization":"Bearer "+jwt.encode(claims | changes,self.key,algorithm="RS256",headers={"kid":"test"})}
+
+            result = self.api.post("/forge/cases/pilot",headers=invocation("account-a"))
+            self.assertEqual(result.status_code,200,result.text)
+            receipt = result.json()
+            case = receipt["case_id"]
+            path = f"/forge/cases/{case}/receipts/{receipt['sha256']}"
+            self.assertEqual(self.api.post(path+"/verify",headers=invocation("account-a")).status_code,200)
+            self.assertEqual(self.api.post(path+"/verify",headers=invocation("account-c")).status_code,200)
+            self.assertEqual(self.api.post(path+"/report-verify",headers=invocation("account-c",True)).status_code,200)
+            for account in ("unmapped","account-b"):
+                for report in (False,True):
+                    with self.subTest(account=account,report=report):
+                        endpoint=path+("/report-verify" if report else "/verify")
+                        self.assertEqual(self.api.post(endpoint,headers=invocation(account,report)).status_code,403)
+            # Signed token alone does not excuse a malformed mapping configuration.
+            for raw in ('{"account-a":"alice","alias":"alice"}',
+                        '{"account-a":"alice","account-a":"carol"}',
+                        '{"account-a":"alice","bad":null}', '{}', '[]',
+                        '{"account-a":"alice","bad":" bob"}'):
+                with self.subTest(mapping=raw), patch.dict(os.environ,{"FRAUDSHIELD_FORGE_ACCOUNT_BINDINGS":raw}):
+                    self.assertEqual(self.api.post(path+"/verify",headers=invocation("account-a")).status_code,503)
+            with Session(engine) as session:
+                events=session.scalars(select(AuditEvent).where(AuditEvent.event_type=="evidence.verified",
+                    AuditEvent.object_id==case)).all()
+                self.assertEqual(sorted(e.actor_id for e in events),["alice","carol","carol"])
+                original=session.scalar(select(CaseEvidence).where(CaseEvidence.case_id==case))
+                import hashlib
+                self.assertEqual(hashlib.sha256(original.payload).hexdigest(),receipt["sha256"])
         finally:
             engine.dispose()
 
