@@ -6,7 +6,7 @@ on:
       forge_cli_version:
         description: Exact approved Forge CLI version (no ranges)
         required: true
-        default: '16.0.0'
+        default: '16.1.0'
         type: string
 
 permissions:
@@ -29,7 +29,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24.22.3'
           package-manager-cache: false
       - name: Require successful push CI for this exact revision
         env:
