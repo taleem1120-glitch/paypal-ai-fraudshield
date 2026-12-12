@@ -12,7 +12,11 @@ test("lookup limits references to the requested case", async () => {
 test("verify binds success to the exact original and server timestamp", async () => {
   const body = {...receipt, verified:true, checked_at:time};
   assert.equal(await verifyStored(async () => ({status:200,body}),receipt),time);
-  for (const change of [{verified:false},{sha256:"b".repeat(64)},{case_id:"other"},{checked_at:"invalid"}])
+  const pythonTime = "2026-11-27T10:00:00.123456+00:00";
+  assert.equal(await verifyStored(async () => ({
+    status:200, body:{...body, checked_at:pythonTime},
+  }), receipt), pythonTime);
+  for (const change of [{verified:false},{sha256:"b".repeat(64)},{case_id:"other"},{checked_at:"invalid"},{checked_at:"2026-02-30T10:00:00Z"},{checked_at:"2026-11-27"},{checked_at:"2026-11-27T10:00:00"}])
     await assert.rejects(verifyStored(async () => ({status:200,body:{...body,...change}}),receipt));
 });
 test("denial, mismatch and network failure never display verification", async () => {

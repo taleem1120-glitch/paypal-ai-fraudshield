@@ -1,4 +1,4 @@
-import {parseReceipt} from "./receipt.mjs";
+import {isVerificationTimestamp, parseReceipt} from "./receipt.mjs";
 
 export async function lookupReceipts(invoke, caseId) {
   if (typeof caseId !== "string" || caseId.length > 128) throw Error("Enter a valid case UUID.");
@@ -27,8 +27,7 @@ export async function verifyStored(invoke, receipt, surface = "jira") {
   if (res?.status === 409) throw Error("Integrity check failed. Review the original in FraudShield.");
   const body = res?.body;
   if (res?.status !== 200 || body?.verified !== true || body.case_id !== ref.case_id ||
-      body.sha256 !== ref.sha256 || typeof body.checked_at !== "string" ||
-      !Number.isFinite(Date.parse(body.checked_at)))
+      body.sha256 !== ref.sha256 || !isVerificationTimestamp(body.checked_at))
     throw Error("Verification unavailable. Check access and retry.");
   return body.checked_at;
 }

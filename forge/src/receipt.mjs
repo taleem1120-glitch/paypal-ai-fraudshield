@@ -1,3 +1,12 @@
+const utcTimestamp = /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.\d{1,6})?(?:Z|\+00:00)$/;
+
+export function isVerificationTimestamp(value) {
+  const match = typeof value === "string" && utcTimestamp.exec(value);
+  if (!match) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 19) === match[1];
+}
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export function parseReceipt(text) {
   if (typeof text !== "string" || text.length > 512) throw Error("Invalid receipt.");
@@ -38,7 +47,7 @@ export async function saveReviewedReceipt(request, id, receipt, expected, verify
   if (!sameReceipt(await issueReceipt(request, id), expected))
     throw Error("The issue reference changed. Refresh the receipt and review before linking.");
   const time = await verify(candidate);
-  if (typeof time !== "string" || !Number.isFinite(Date.parse(time)))
+  if (!isVerificationTimestamp(time))
     throw Error("Verification timestamp unavailable. No reference was saved.");
   if (!sameReceipt(await issueReceipt(request, id), expected))
     throw Error("The issue reference changed during verification. Refresh and review before linking.");
@@ -54,6 +63,7 @@ export async function verifyLinkedReceipt(request, id, expected, verify) {
   if (!current || !sameReceipt(current, expected))
     throw Error("The issue reference changed. Refresh the receipt before verifying.");
   const time = await verify(current);
+  if (!isVerificationTimestamp(time)) throw Error("Verification timestamp unavailable.");
   if (!sameReceipt(await issueReceipt(request, id), current))
     throw Error("The issue reference changed during verification. Refresh the receipt and verify again.");
   return time;
