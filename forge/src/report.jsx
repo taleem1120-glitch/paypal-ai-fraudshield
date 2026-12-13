@@ -3,25 +3,29 @@ import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea,
 import {invokeRemote} from "@forge/bridge";
 import {parseReceipt} from "./receipt.mjs";
 import {verifyStored} from "./verification.mjs";
+import {createSingleFlight} from "./single-flight.mjs";
 
 function EvidenceReport({receipt}) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Original has not been checked in this view.");
   const [status, setStatus] = useState("information");
-  async function verify() {
-    setBusy(true);
-    setStatus("information");
-    setMessage("Checking retained bytes…");
-    try {
-      const time = await verifyStored(invokeRemote, receipt, "confluence");
-      setStatus("success");
-      setMessage("Original bytes matched this receipt at " + time);
-    } catch (error) {
-      setStatus("warning");
-      setMessage(error.message || "Verification unavailable.");
-    } finally {
-      setBusy(false);
-    }
+  const [runExclusive] = useState(createSingleFlight);
+  function verify() {
+    return runExclusive(async () => {
+      setBusy(true);
+      setStatus("information");
+      setMessage("Checking retained bytes…");
+      try {
+        const time = await verifyStored(invokeRemote, receipt, "confluence");
+        setStatus("success");
+        setMessage("Original bytes matched this receipt at " + time);
+      } catch (error) {
+        setStatus("warning");
+        setMessage(error.message || "Verification unavailable.");
+      } finally {
+        setBusy(false);
+      }
+    });
   }
   return <>
     <Heading size="medium">FraudShield evidence reference</Heading><Text>Case {receipt.case_id}</Text>

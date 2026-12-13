@@ -3,6 +3,7 @@ import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea,
 import {invokeRemote, requestJira} from "@forge/bridge";
 import {issueReceipt, parseReceipt, verifyLinkedReceipt, saveReviewedReceipt} from "./receipt.mjs";
 import {lookupReceipts, verifyStored} from "./verification.mjs";
+import {createSingleFlight} from "./single-flight.mjs";
 
 function Panel({id}) {
   const [input, setInput] = useState("");
@@ -12,6 +13,7 @@ function Panel({id}) {
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
   const [readable, setReadable] = useState(false);
+  const [runExclusive] = useState(createSingleFlight);
   useEffect(() => {
     let active = true;
     issueReceipt(requestJira, id).then(value => { if (active) { setLinked(value); setReadable(true); } })
@@ -20,13 +22,15 @@ function Panel({id}) {
     return () => {active = false;};
   }, [id]);
 
-  async function run(action) {
-    setBusy(true);
-    setMessage("");
-    setFailed(false);
-    try { await action(); }
-    catch (error) { setFailed(true); setMessage(error.message || "Request failed."); }
-    finally { setBusy(false); }
+  function run(action) {
+    return runExclusive(async () => {
+      setBusy(true);
+      setMessage("");
+      setFailed(false);
+      try { await action(); }
+      catch (error) { setFailed(true); setMessage(error.message || "Request failed."); }
+      finally { setBusy(false); }
+    });
   }
   async function lookup() {
     setChoices([]);
