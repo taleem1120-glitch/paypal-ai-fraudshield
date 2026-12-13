@@ -10,6 +10,7 @@ on:
       - integration/fex-commercial-candidate-20261207
       - integration/fex-unified-20261209
       - integration/fex-codegeist-validation
+      - commercial/codegeist-receipt-validation
   pull_request:
     branches:
       - main
