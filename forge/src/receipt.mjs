@@ -24,15 +24,23 @@ export async function issueReceipt(request, id, input) {
   const url = "/rest/api/3/issue/" + id + "/properties/fraudshield.receipt.v1";
   if (input !== undefined) {
     const receipt = parseReceipt(input);
-    const response = await request(url, {method: "PUT", headers: {"Content-Type": "application/json"},
-                                         body: JSON.stringify(receipt)});
-    if (!response.ok) throw Error("Could not save receipt.");
+    try {
+      const response = await request(url, {method: "PUT", headers: {"Content-Type": "application/json"},
+                                           body: JSON.stringify(receipt)});
+      if (!response?.ok) throw Error();
+    } catch {
+      throw Error("Could not save receipt.");
+    }
     return receipt;
   }
-  const response = await request(url);
-  if (response.status === 404) return null;
-  if (!response.ok) throw Error("Cannot read receipt.");
-  return parseReceipt(JSON.stringify((await response.json()).value));
+  try {
+    const response = await request(url);
+    if (response?.status === 404) return null;
+    if (!response?.ok) throw Error();
+    return parseReceipt(JSON.stringify((await response.json())?.value));
+  } catch {
+    throw Error("Cannot read receipt.");
+  }
 }
 
 export function sameReceipt(a, b) {

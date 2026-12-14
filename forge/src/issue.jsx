@@ -2,7 +2,7 @@ import React, {useEffect, useState} from "react";
 import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useProductContext} from "@forge/react";
 import {invokeRemote, requestJira} from "@forge/bridge";
 import {issueReceipt, parseReceipt, verifyLinkedReceipt, saveReviewedReceipt} from "./receipt.mjs";
-import {lookupReceipts, verifyStored} from "./verification.mjs";
+import {invokeEvidenceRemote, lookupReceipts, verifyStored} from "./verification.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
 
 function Panel({id}) {
@@ -72,8 +72,8 @@ function Panel({id}) {
     })}>Verify linked evidence</Button>}
     {readable && !linked && <Button isDisabled={busy} onClick={() => run(async () => {
       setChoices([]);
-      const result = await invokeRemote({path: "/forge/cases/pilot", method: "POST"});
-      if (result.status !== 200) throw Error("Sample unavailable. Use a configured pilot tenant and investigator account.");
+      const result = await invokeEvidenceRemote(invokeRemote, {path: "/forge/cases/pilot", method: "POST"});
+      if (result?.status !== 200) throw Error("Sample unavailable. Use a configured pilot tenant and investigator account.");
       const sample = parseReceipt(JSON.stringify(result.body));
       setInput(sample.case_id);
       setChoices([sample]);

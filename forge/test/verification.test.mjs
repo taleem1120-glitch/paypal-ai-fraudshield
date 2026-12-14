@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {lookupReceipts, verifyStored} from "../src/verification.mjs";
-import {verifyLinkedReceipt} from "../src/receipt.mjs";
+import {invokeEvidenceRemote, lookupReceipts, verifyStored} from "../src/verification.mjs";
+import {issueReceipt, verifyLinkedReceipt} from "../src/receipt.mjs";
 const receipt = {schema:"fraudshield-receipt-v1",case_id:"12345678-1234-1234-1234-123456789abc",sha256:"a".repeat(64)};
 const time = "2026-11-27T10:00:00Z";
 test("lookup limits references to the requested case", async () => {
@@ -23,6 +23,18 @@ test("denial, mismatch and network failure never display verification", async ()
   for (const status of [401,403,404,409,503])
     await assert.rejects(verifyStored(async () => ({status}),receipt));
   await assert.rejects(verifyStored(async () => { throw Error("offline"); },receipt));
+});
+
+test("connector failures do not expose provider diagnostics to the investigator", async () => {
+  const failure = async () => { throw Error("synthetic private provider diagnostic"); };
+  const expectMessage = message => error => error.message === message;
+  for (const action of [
+    () => lookupReceipts(failure, receipt.case_id),
+    () => verifyStored(failure, receipt, "confluence"),
+    () => invokeEvidenceRemote(failure, {path: "/forge/cases/pilot", method: "POST"}),
+  ]) await assert.rejects(action(), expectMessage("Evidence service unavailable. Check access and retry."));
+  await assert.rejects(issueReceipt(failure, 1, JSON.stringify(receipt)), expectMessage("Could not save receipt."));
+  await assert.rejects(issueReceipt(async () => ({ok: true, json: failure}), 1), expectMessage("Cannot read receipt."));
 });
 test("Confluence verifies the configured receipt on its dedicated route", async () => {
   const invoke = async ({path, method}) => {

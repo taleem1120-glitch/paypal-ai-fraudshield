@@ -1,11 +1,19 @@
 import {isVerificationTimestamp, parseReceipt} from "./receipt.mjs";
 
+export async function invokeEvidenceRemote(invoke, request) {
+  try {
+    return await invoke(request);
+  } catch {
+    throw Error("Evidence service unavailable. Check access and retry.");
+  }
+}
+
 export async function lookupReceipts(invoke, caseId) {
   if (typeof caseId !== "string" || caseId.length > 128) throw Error("Enter a valid case UUID.");
   const id = caseId.trim().toLowerCase();
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id))
     throw Error("Enter a valid case UUID.");
-  const res = await invoke({path: "/forge/cases/" + id + "/receipts", method: "GET"});
+  const res = await invokeEvidenceRemote(invoke, {path: "/forge/cases/" + id + "/receipts", method: "GET"});
   if (res?.status !== 200 || !Array.isArray(res.body?.receipts) || res.body.receipts.length > 20)
     throw Error("Lookup unavailable. Check your account and case access.");
   const seen = new Set();
@@ -23,7 +31,7 @@ export async function verifyStored(invoke, receipt, surface = "jira") {
   const ref = parseReceipt(JSON.stringify(receipt));
   const path = "/forge/cases/" + ref.case_id + "/receipts/" + ref.sha256 +
     (surface === "confluence" ? "/report-verify" : "/verify");
-  const res = await invoke({path, method:"POST"});
+  const res = await invokeEvidenceRemote(invoke, {path, method:"POST"});
   if (res?.status === 409) throw Error("Integrity check failed. Review the original in FraudShield.");
   const body = res?.body;
   if (res?.status !== 200 || body?.verified !== true || body.case_id !== ref.case_id ||
