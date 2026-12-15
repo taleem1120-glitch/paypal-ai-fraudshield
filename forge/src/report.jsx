@@ -1,13 +1,14 @@
 import React, {useState} from "react";
 import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useConfig} from "@forge/react";
 import {invoke} from "@forge/bridge";
-import {parseReceipt} from "./receipt.mjs";
+import {parseReportReference} from "./handoff-record.mjs";
+import {DECISIONS} from "./review-record.mjs";
 import {verifyStored} from "./verification.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
 import {findCase} from "./fixture-data.mjs";
 const invokeRemote = request => invoke("fixtureRequest", request);
 
-function EvidenceReport({receipt}) {
+function EvidenceReport({receipt,reportedDecision,reportedCheckedAt}) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("Public fixture has not been checked in this view.");
   const [status, setStatus] = useState("information");
@@ -41,6 +42,12 @@ function EvidenceReport({receipt}) {
       <TextArea id="report-fixture" isReadOnly value={scenario.text} />
       {scenario.steps.map(step => <Text key={step}>{step}</Text>)}
     </> : <SectionMessage appearance="warning"><Text>Unknown public case. No fixture available.</Text></SectionMessage>}
+    {reportedDecision && <>
+      <Heading size="small">Transferred reviewer disposition (unverified)</Heading>
+      <Text>{DECISIONS.find(d=>d.id===reportedDecision)?.label}</Text>
+      <Text>Reported check time: {reportedCheckedAt}</Text>
+      <Text>This text does not authenticate the reviewer, prove a previous check, or establish a fraud finding. Run the fixture check below.</Text>
+    </>}
     <Button onClick={verify} isDisabled={busy || !scenario}>Verify public fixture</Button>
     <SectionMessage appearance={status}><Text>{message}</Text></SectionMessage>
     <Text>Synthetic demonstration only. A matching digest confirms public fixture byte equality; no enterprise custody or source authentication.</Text>
@@ -50,10 +57,11 @@ function EvidenceReport({receipt}) {
 function Report() {
   const config = useConfig();
   try {
-    const receipt = parseReceipt(config?.receipt);
-    return <EvidenceReport key={receipt.case_id + receipt.sha256} receipt={receipt} />;
-  } catch { return <Text>Configure a valid FraudShield receipt for this report.</Text>; }
+    const details = parseReportReference(config?.receipt);
+    const {receipt,reportedDecision,reportedCheckedAt}=details;
+    return <EvidenceReport key={receipt.case_id+receipt.sha256+reportedDecision+reportedCheckedAt} {...details} />;
+  } catch { return <Text>Configure a valid public synthetic receipt or review handoff.</Text>; }
 }
 ForgeReconciler.render(<Report />);
-ForgeReconciler.addConfig(<><Label labelFor="receipt">Public synthetic receipt JSON only (visible to page readers)</Label>
+ForgeReconciler.addConfig(<><Label labelFor="receipt">Public synthetic receipt or review handoff JSON (visible to page readers)</Label>
   <TextArea name="receipt" /></>);

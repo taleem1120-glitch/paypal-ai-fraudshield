@@ -1,8 +1,9 @@
 import React,{useEffect,useState} from "react";
-import {Button,Heading,Text,SectionMessage} from "@forge/react";
+import {Button,Heading,Text,SectionMessage,Label,TextArea} from "@forge/react";
 import {requestJira,invoke} from "@forge/bridge";
 import {DECISIONS,readReview,saveReview,reviewState} from "./review-record.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
+import {encodeHandoff} from "./handoff-record.mjs";
 const invokeFixture=request=>invoke("fixtureRequest",request);
 export function ReviewPanel({id,receipt,parentBusy}){
   const [record,setRecord]=useState(null);
@@ -33,6 +34,11 @@ export function ReviewPanel({id,receipt,parentBusy}){
       <Text>{state==="stale_reference"?"Stale review — linked reference changed. Review again.":"Saved review for current reference (recheck before relying on it)."}</Text>
       <Text>{DECISIONS.find(d=>d.id===record.decision)?.label} · Reported check time {record.checked_at}</Text>
     </>:<Text>No saved review for this issue.</Text>}
+    {ready && state==="current_reference" && <>
+      <Label labelFor="review-handoff">5. Public review handoff for Confluence (copy JSON)</Label>
+      <TextArea id="review-handoff" isReadOnly value={encodeHandoff(record,receipt)}/>
+      <Text>Transferred disposition is an editable report, not a signed review or verified custody event.</Text>
+    </>}
     <Button isDisabled={busy||parentBusy} onClick={()=>run(async()=>{setReady(false);setRecord(await readReview(requestJira,id));setReady(true);})}>Refresh saved review</Button>
     {DECISIONS.map(d=><Button key={d.id} isDisabled={busy||parentBusy||!ready} onClick={()=>run(async()=>{
       setReady(false);
