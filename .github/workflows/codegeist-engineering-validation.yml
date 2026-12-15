@@ -33,6 +33,42 @@ jobs:
           FRAUDSHIELD_FORGE_REMOTE_URL: https://evidence.example.com
         run: |
           node -e "require('@forge/manifest').validate().then(r => { if (!r.success) { console.error(r.errors); process.exitCode = 1; } })"
-      - name: Bundle both Forge views
+      - name: Bundle Jira and Confluence views plus Rovo handler
         working-directory: forge
-        run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx src/rovo-review.js --bundle --platform=browser --outdir="$RUNNER_TEMP/fraudshield-forge"
+        run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --metafile="$RUNNER_TEMP/forge-browser-meta.json" --outdir="$RUNNER_TEMP/fraudshield-forge"
+
+      - name: Bundle Rovo handler for Node runtime
+        working-directory: forge
+        run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/rovo-review.js --bundle --platform=node --target=node22 --format=cjs --metafile="$RUNNER_TEMP/forge-rovo-meta.json" --outfile="$RUNNER_TEMP/fraudshield-forge/rovo-review.cjs"
+      - name: Execute packaged Rovo handler and inspect dependency footprint
+        working-directory: forge
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --input-type=commonjs - "$RUNNER_TEMP" <<'JS'
+          const fs = require('node:fs');
+          const assert = require('node:assert/strict');
+          const path = require('node:path');
+          const root = process.argv[2];
+          const action = require(path.join(root, 'fraudshield-forge/rovo-review.cjs'));
+          const receipt = JSON.stringify({schema:'fraudshield-receipt-v1',case_id:'12345678-1234-1234-1234-123456789abc',sha256:'a'.repeat(64)});
+          assert.equal(typeof action.reviewEvidence, 'function');
+          const outcome = action.reviewEvidence({jiraReceipt:receipt,confluenceReceipt:receipt});
+          assert.equal(outcome.referenceMatch, 'match');
+          assert.equal(outcome.originalBytes, 'not_checked');
+          for (const filename of ['forge-browser-meta.json','forge-rovo-meta.json']) {
+            const metadata = JSON.parse(fs.readFileSync(path.join(root,filename),'utf8'));
+            const packages = ['css-what','css-select','cheerio','cheerio-select','@forge/manifest'];
+            const report = Object.fromEntries(packages.map(name => [name,0]));
+            for (const output of Object.values(metadata.outputs)) {
+              for (const [name, details] of Object.entries(output.inputs || {})) {
+                for (const pkg of packages) {
+                  if (name.includes('node_modules/'+pkg+'/')) report[pkg] += details.bytesInOutput || 0;
+                }
+              }
+            }
+            console.log(JSON.stringify({metafile:filename,matchedPackageBytes:report}));
+          }
+          console.log('PASS: bundled Node action returns reference-only result');
+          JS
+          sha256sum "$RUNNER_TEMP/forge-browser-meta.json" "$RUNNER_TEMP/forge-rovo-meta.json" "$RUNNER_TEMP/fraudshield-forge/"*
