@@ -4,6 +4,9 @@ on:
     branches: [engineering/codegeist-final-validation]
     paths:
       - 'forge/**'
+      - 'scripts/check_codegeist_ci.py'
+      - 'tests/test_codegeist_ci_gate.py'
+      - '.github/workflows/forge-pilot.yml'
       - '.github/workflows/codegeist-engineering-validation.yml'
 permissions:
   contents: read

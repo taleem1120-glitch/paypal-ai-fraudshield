@@ -8,6 +8,11 @@ on:
         required: true
         default: '16.1.0'
         type: string
+      codegeist_revision:
+        description: Full exact candidate SHA (required for engineering branch read-only check)
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -62,3 +67,30 @@ jobs:
           FRAUDSHIELD_FORGE_APP_ID: ${{ vars.FRAUDSHIELD_FORGE_APP_ID }}
           FRAUDSHIELD_FORGE_REMOTE_URL: ${{ vars.FRAUDSHIELD_FORGE_REMOTE_URL }}
         run: bash scripts/forge-pilot-deploy.sh
+
+  check-codegeist:
+    if: github.ref == 'refs/heads/engineering/codegeist-final-validation'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Check both latest push workflows for exact candidate (read only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_SHA: ${{ github.sha }}
+          EXPECTED_SHA: ${{ inputs.codegeist_revision }}
+          REPOSITORY: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[0-9a-f]{40}$ && "$CANDIDATE_SHA" == "$EXPECTED_SHA" ]]
+          mkdir -p "$RUNNER_TEMP/codegeist-ci"
+          for workflow in tests.yml codegeist-engineering-validation.yml; do
+            gh api --method GET "repos/$REPOSITORY/actions/workflows/$workflow/runs" \
+              -f head_sha="$CANDIDATE_SHA" -f event=push -f per_page=100 --paginate --slurp \
+              > "$RUNNER_TEMP/codegeist-ci/$workflow.json"
+          done
+          python3 scripts/check_codegeist_ci.py --revision "$CANDIDATE_SHA" --expected-revision "$EXPECTED_SHA" --reports "$RUNNER_TEMP/codegeist-ci"
+          echo "Read-only CI verification only. No Forge deployment or installation performed."
