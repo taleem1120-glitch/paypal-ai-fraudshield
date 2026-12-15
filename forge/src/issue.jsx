@@ -6,6 +6,7 @@ import {lookupReceipts, verifyStored} from "./verification.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
 import {CASES,findCase} from "./fixture-data.mjs";
 import {syntheticJiraRequest} from "./synthetic-jira.mjs";
+import {ReviewPanel} from "./review-panel.jsx";
 const invokeRemote = request => invoke("fixtureRequest", request);
 const requestJira = syntheticJiraRequest(jiraRequest);
 
@@ -90,7 +91,7 @@ function Panel({id}) {
       setReadable(false);
       const time = await verifyLinkedReceipt(requestJira, id, linked,
         current => verifyStored(invokeRemote, current));
-      setReadable(true);
+      setReadable(true); setSelected(linked.case_id);
       setMessage("Public synthetic fixture bytes matched the issue receipt observed before and after verification at " + time);
     })}>Verify linked fixture</Button>}
     <Text>Choose one of the public cases or paste its reference. Linking explicitly replaces this issue’s synthetic reference.</Text>
@@ -101,6 +102,7 @@ function Panel({id}) {
       <Text>{findCase(item.case_id)?.title ?? "Unrecognized public case"} · {item.sha256}</Text>
       <Button isDisabled={busy || !readable} onClick={() => run(() => link(item))}>Verify and link</Button>
     </React.Fragment>)}
+    {readable && linked && findCase(linked.case_id) && <ReviewPanel key={linked.case_id+linked.sha256} id={id} receipt={linked} parentBusy={busy}/>}
     {busy ? <Text>Working… Please keep this panel open.</Text> : message && <SectionMessage appearance={failed ? "warning" : "information"}><Text>{message}</Text></SectionMessage>}
     <Text>Synthetic demonstration only. No enterprise evidence store, custody audit, or fraud verdict. Never enter real case data.</Text>
   </>;
