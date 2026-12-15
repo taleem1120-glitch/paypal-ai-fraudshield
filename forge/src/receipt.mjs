@@ -57,13 +57,14 @@ export function sameReceipt(a, b) {
 // Detect visible concurrent changes before writing and verify the saved reference.
 // Jira issue properties do not provide an atomic compare-and-set here.
 export async function saveReviewedReceipt(request, id, receipt, expected, verify) {
-  const candidate = parseReceipt(JSON.stringify(receipt));
-  if (!sameReceipt(await issueReceipt(request, id), expected))
+  const candidate = Object.freeze(parseReceipt(JSON.stringify(receipt)));
+  const reviewed = expected === null ? null : Object.freeze(parseReceipt(JSON.stringify(expected)));
+  if (!sameReceipt(await issueReceipt(request, id), reviewed))
     throw Error("The issue reference changed. Refresh the receipt and review before linking.");
   const time = await verify(candidate);
   if (!isVerificationTimestamp(time))
     throw Error("Verification timestamp unavailable. No reference was saved.");
-  if (!sameReceipt(await issueReceipt(request, id), expected))
+  if (!sameReceipt(await issueReceipt(request, id), reviewed))
     throw Error("The issue reference changed during verification. Refresh and review before linking.");
   await issueReceipt(request, id, JSON.stringify(candidate));
   const saved = await issueReceipt(request, id);
@@ -73,8 +74,10 @@ export async function saveReviewedReceipt(request, id, receipt, expected, verify
 }
 
 export async function verifyLinkedReceipt(request, id, expected, verify) {
-  const current = await issueReceipt(request, id);
-  if (!current || !sameReceipt(current, expected))
+  const reviewed = expected === null ? null : Object.freeze(parseReceipt(JSON.stringify(expected)));
+  const observed = await issueReceipt(request, id);
+  const current = observed === null ? null : Object.freeze(observed);
+  if (!current || !sameReceipt(current, reviewed))
     throw Error("The issue reference changed. Refresh the receipt before verifying.");
   const time = await verify(current);
   if (!isVerificationTimestamp(time)) throw Error("Verification timestamp unavailable.");
