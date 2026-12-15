@@ -1,11 +1,13 @@
 import React, {useEffect, useState} from "react";
 import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useProductContext} from "@forge/react";
-import {invoke , requestJira as jiraRequest} from "@forge/bridge";
+import {invoke, requestJira as jiraRequest} from "@forge/bridge";
 import {issueReceipt, parseReceipt, verifyLinkedReceipt, saveReviewedReceipt} from "./receipt.mjs";
 import {invokeEvidenceRemote, lookupReceipts, verifyStored} from "./verification.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
+import {FIXTURE} from "./fixture-data.mjs";
+import {syntheticJiraRequest} from "./synthetic-jira.mjs";
 const invokeRemote = request => invoke("fixtureRequest", request);
-const requestJira = (path, options) => jiraRequest(path.replace(/\/properties\/fraudshield\.receipt\.v1$/, "/properties/fraudshield.synthetic.receipt.v1"), options);
+const requestJira = syntheticJiraRequest(jiraRequest);
 
 function Panel({id}) {
   const [input, setInput] = useState("");
@@ -53,6 +55,8 @@ function Panel({id}) {
   return <>
     <SectionMessage appearance="warning"><Text>PUBLIC SYNTHETIC DEMO ONLY. No customer evidence or enterprise authorization claims.</Text></SectionMessage>
     <Heading size="medium">FraudShield synthetic demo</Heading>
+    <Label labelFor="public-fixture">Exact public fixture text (UTF-8, no trailing newline)</Label>
+    <TextArea id="public-fixture" isReadOnly value={FIXTURE} />
     <Text>{!readable ? "Current issue reference is unconfirmed. Refresh before linking or verification." :
       linked ? "Linked case " + linked.case_id + " · SHA-256 " + linked.sha256 : "No linked receipt displayed."}</Text>
     <Button isDisabled={busy} onClick={() => run(async () => {

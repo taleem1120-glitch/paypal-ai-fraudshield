@@ -1,8 +1,7 @@
 import {createHash} from "node:crypto";
 
-// A public fictional fixture, never a retained customer original.
-export const FIXTURE = '{"synthetic":true,"checkout":"demo-001","currency":"USD","amount":"1850.00","decision":"manual_review"}';
-export const CASE_ID = "00000000-0000-4000-8000-000000000001";
+import {FIXTURE,CASE_ID} from "./fixture-data.mjs";
+export {FIXTURE,CASE_ID};
 const root = "/forge/cases/" + CASE_ID + "/receipts";
 const receipt = () => ({schema:"fraudshield-receipt-v1",case_id:CASE_ID,
   sha256:createHash("sha256").update(FIXTURE,"utf8").digest("hex")});

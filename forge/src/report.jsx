@@ -4,6 +4,7 @@ import {invoke} from "@forge/bridge";
 import {parseReceipt} from "./receipt.mjs";
 import {verifyStored} from "./verification.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
+import {FIXTURE} from "./fixture-data.mjs";
 const invokeRemote = request => invoke("fixtureRequest", request);
 
 function EvidenceReport({receipt}) {
@@ -31,7 +32,9 @@ function EvidenceReport({receipt}) {
   return <>
     <SectionMessage appearance="warning"><Text>PUBLIC SYNTHETIC DEMO ONLY. Do not paste actual case references.</Text></SectionMessage>
     <Heading size="medium">FraudShield synthetic reference</Heading><Text>Case {receipt.case_id}</Text>
-    <Text>Public fixture SHA-256 {receipt.sha256}</Text>
+    <Text>Referenced SHA-256 {receipt.sha256}</Text>
+    <Label labelFor="report-fixture">Exact public fixture text (UTF-8, no trailing newline)</Label>
+    <TextArea id="report-fixture" isReadOnly value={FIXTURE} />
     <Button onClick={verify} isDisabled={busy}>Verify public fixture</Button>
     <SectionMessage appearance={status}><Text>{message}</Text></SectionMessage>
     <Text>Synthetic demonstration only. A matching digest confirms public fixture byte equality; no enterprise custody or source authentication.</Text>
@@ -46,5 +49,5 @@ function Report() {
   } catch { return <Text>Configure a valid FraudShield receipt for this report.</Text>; }
 }
 ForgeReconciler.render(<Report />);
-ForgeReconciler.addConfig(<><Label labelFor="receipt">Receipt JSON (visible to page readers)</Label>
+ForgeReconciler.addConfig(<><Label labelFor="receipt">Public synthetic receipt JSON only (visible to page readers)</Label>
   <TextArea name="receipt" /></>);
