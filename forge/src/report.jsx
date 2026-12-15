@@ -4,7 +4,7 @@ import {invoke} from "@forge/bridge";
 import {parseReceipt} from "./receipt.mjs";
 import {verifyStored} from "./verification.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
-import {FIXTURE} from "./fixture-data.mjs";
+import {findCase} from "./fixture-data.mjs";
 const invokeRemote = request => invoke("fixtureRequest", request);
 
 function EvidenceReport({receipt}) {
@@ -29,13 +29,19 @@ function EvidenceReport({receipt}) {
       }
     });
   }
+  const scenario=findCase(receipt.case_id);
   return <>
     <SectionMessage appearance="warning"><Text>PUBLIC SYNTHETIC DEMO ONLY. Do not paste actual case references.</Text></SectionMessage>
     <Heading size="medium">FraudShield synthetic reference</Heading><Text>Case {receipt.case_id}</Text>
     <Text>Referenced SHA-256 {receipt.sha256}</Text>
-    <Label labelFor="report-fixture">Exact public fixture text (UTF-8, no trailing newline)</Label>
-    <TextArea id="report-fixture" isReadOnly value={FIXTURE} />
-    <Button onClick={verify} isDisabled={busy}>Verify public fixture</Button>
+    {scenario ? <>
+      <Heading size="small">{scenario.title}</Heading>
+      <Text>{scenario.question}</Text>
+      <Label labelFor="report-fixture">Exact public fixture text (UTF-8, no trailing newline)</Label>
+      <TextArea id="report-fixture" isReadOnly value={scenario.text} />
+      {scenario.steps.map(step => <Text key={step}>{step}</Text>)}
+    </> : <SectionMessage appearance="warning"><Text>Unknown public case. No fixture available.</Text></SectionMessage>}
+    <Button onClick={verify} isDisabled={busy || !scenario}>Verify public fixture</Button>
     <SectionMessage appearance={status}><Text>{message}</Text></SectionMessage>
     <Text>Synthetic demonstration only. A matching digest confirms public fixture byte equality; no enterprise custody or source authentication.</Text>
   </>;
