@@ -8,6 +8,9 @@ jobs:
   offline:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: forge
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -16,4 +19,13 @@ jobs:
         with:
           node-version: '22'
           package-manager-cache: false
-      - run: node --test forge/test/*.test.mjs
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - run: npm audit --audit-level=high
+      - name: Validate hosted-only manifest
+        env:
+          FRAUDSHIELD_FORGE_APP_ID: ari:cloud:ecosystem::app/00000000-0000-4000-8000-000000000001
+        run: |
+          node -e "require('@forge/manifest').validate().then(r=>{if(!r.success){console.error(r.errors);process.exitCode=1}})"
+      - run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --outdir="$RUNNER_TEMP/hosted-ui"
+      - run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/hosted-resolver.js src/rovo-review.js --bundle --platform=node --target=node22 --format=cjs --outdir="$RUNNER_TEMP/hosted-functions"

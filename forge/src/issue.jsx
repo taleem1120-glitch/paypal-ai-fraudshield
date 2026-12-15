@@ -1,9 +1,11 @@
 import React, {useEffect, useState} from "react";
 import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useProductContext} from "@forge/react";
-import {invokeRemote, requestJira} from "@forge/bridge";
+import {invoke , requestJira as jiraRequest} from "@forge/bridge";
 import {issueReceipt, parseReceipt, verifyLinkedReceipt, saveReviewedReceipt} from "./receipt.mjs";
 import {invokeEvidenceRemote, lookupReceipts, verifyStored} from "./verification.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
+const invokeRemote = request => invoke("fixtureRequest", request);
+const requestJira = (path, options) => jiraRequest(path.replace(/\/properties\/fraudshield\.receipt\.v1$/, "/properties/fraudshield.synthetic.receipt.v1"), options);
 
 function Panel({id}) {
   const [input, setInput] = useState("");
@@ -46,10 +48,11 @@ function Panel({id}) {
     setLinked(saved);
     setReadable(true);
     setChoices([]);
-    setMessage("Linked. Original bytes verified at " + time);
+    setMessage("Linked. Public synthetic fixture bytes verified at " + time);
   }
   return <>
-    <Heading size="medium">FraudShield evidence</Heading>
+    <SectionMessage appearance="warning"><Text>PUBLIC SYNTHETIC DEMO ONLY. No customer evidence or enterprise authorization claims.</Text></SectionMessage>
+    <Heading size="medium">FraudShield synthetic demo</Heading>
     <Text>{!readable ? "Current issue reference is unconfirmed. Refresh before linking or verification." :
       linked ? "Linked case " + linked.case_id + " · SHA-256 " + linked.sha256 : "No linked receipt displayed."}</Text>
     <Button isDisabled={busy} onClick={() => run(async () => {
@@ -68,18 +71,18 @@ function Panel({id}) {
       const time = await verifyLinkedReceipt(requestJira, id, linked,
         current => verifyStored(invokeRemote, current));
       setReadable(true);
-      setMessage("Original bytes matched the issue receipt observed before and after verification at " + time);
-    })}>Verify linked evidence</Button>}
+      setMessage("Public synthetic fixture bytes matched the issue receipt observed before and after verification at " + time);
+    })}>Verify linked fixture</Button>}
     {readable && !linked && <Button isDisabled={busy} onClick={() => run(async () => {
       setChoices([]);
       const result = await invokeEvidenceRemote(invokeRemote, {path: "/forge/cases/pilot", method: "POST"});
-      if (result?.status !== 200) throw Error("Sample unavailable. Use a configured pilot tenant and investigator account.");
+      if (result?.status !== 200) throw Error("Synthetic fixture unavailable.");
       const sample = parseReceipt(JSON.stringify(result.body));
       setInput(sample.case_id);
       setChoices([sample]);
-      setMessage("Synthetic checkout case prepared. Verify its original to link it to this issue.");
+      setMessage("Public synthetic checkout case prepared. Verify the fixture to link it to this issue.");
     })}>Open synthetic pilot case</Button>}
-    <Text>Enter a FraudShield case UUID to find its latest 20 items, or paste an exact receipt. Linking replaces this issue's visible reference.</Text>
+    <Text>Only the built-in public synthetic case is available. Paste its receipt or enter its case UUID. Linking replaces this issue’s synthetic reference.</Text>
     <Label labelFor="evidence-input">Case UUID or receipt JSON</Label>
     <TextArea id="evidence-input" value={input} isDisabled={busy} onChange={event => {setInput(event.target.value); setChoices([]); setMessage(""); setFailed(false);}} />
     <Button isDisabled={busy || !input.trim()} onClick={() => run(lookup)}>Find evidence</Button>
@@ -88,7 +91,7 @@ function Panel({id}) {
       <Button isDisabled={busy || !readable} onClick={() => run(() => link(item))}>Verify and link</Button>
     </React.Fragment>)}
     {busy ? <Text>Working… Please keep this panel open.</Text> : message && <SectionMessage appearance={failed ? "warning" : "information"}><Text>{message}</Text></SectionMessage>}
-    <Text>Verification confirms stored bytes match the digest, not the authenticity of the source or a fraud verdict.</Text>
+    <Text>Synthetic demonstration only. No enterprise evidence store, custody audit, or fraud verdict. Never enter real case data.</Text>
   </>;
 }
 function Issue() {

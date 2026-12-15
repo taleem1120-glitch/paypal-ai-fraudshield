@@ -1,24 +1,25 @@
 import React, {useState} from "react";
 import ForgeReconciler, {Button, Heading, Label, SectionMessage, Text, TextArea, useConfig} from "@forge/react";
-import {invokeRemote} from "@forge/bridge";
+import {invoke} from "@forge/bridge";
 import {parseReceipt} from "./receipt.mjs";
 import {verifyStored} from "./verification.mjs";
 import {createSingleFlight} from "./single-flight.mjs";
+const invokeRemote = request => invoke("fixtureRequest", request);
 
 function EvidenceReport({receipt}) {
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState("Original has not been checked in this view.");
+  const [message, setMessage] = useState("Public fixture has not been checked in this view.");
   const [status, setStatus] = useState("information");
   const [runExclusive] = useState(createSingleFlight);
   function verify() {
     return runExclusive(async () => {
       setBusy(true);
       setStatus("information");
-      setMessage("Checking retained bytes…");
+      setMessage("Checking public fixture bytes…");
       try {
         const time = await verifyStored(invokeRemote, receipt, "confluence");
         setStatus("success");
-        setMessage("Original bytes matched this receipt at " + time);
+        setMessage("Public synthetic fixture bytes matched this receipt at " + time);
       } catch (error) {
         setStatus("warning");
         setMessage(error.message || "Verification unavailable.");
@@ -28,11 +29,12 @@ function EvidenceReport({receipt}) {
     });
   }
   return <>
-    <Heading size="medium">FraudShield evidence reference</Heading><Text>Case {receipt.case_id}</Text>
-    <Text>Original file SHA-256 {receipt.sha256}</Text>
-    <Button onClick={verify} isDisabled={busy}>Verify original</Button>
+    <SectionMessage appearance="warning"><Text>PUBLIC SYNTHETIC DEMO ONLY. Do not paste actual case references.</Text></SectionMessage>
+    <Heading size="medium">FraudShield synthetic reference</Heading><Text>Case {receipt.case_id}</Text>
+    <Text>Public fixture SHA-256 {receipt.sha256}</Text>
+    <Button onClick={verify} isDisabled={busy}>Verify public fixture</Button>
     <SectionMessage appearance={status}><Text>{message}</Text></SectionMessage>
-    <Text>A matching digest confirms byte equality, not source authenticity or a fraud verdict.</Text>
+    <Text>Synthetic demonstration only. A matching digest confirms public fixture byte equality; no enterprise custody or source authentication.</Text>
   </>;
 }
 
