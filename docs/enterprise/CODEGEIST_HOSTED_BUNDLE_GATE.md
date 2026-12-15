@@ -1,0 +1,5 @@
+# Synthetic Rovo scope and bundle verification
+
+Previous exact candidate 7ecaaf0a93002ad5a142116c67c030ac09e18bdc: run 49602281698 passed 48 tests, synthetic manifest validation and offline builds. Seven moderate npm findings remain in the css-what dependency chain; forcing npm audit fix would downgrade Forge Bridge. New candidate adds a synthetic-specific action wrapper that distinguishes equal arbitrary references from the known public fixture reference; it never marks original bytes, custody or source authenticity verified. Four new unit tests.
+
+The offline CI now inspects esbuild metadata for the five flagged dependency paths in the UI and function bundles, rejects nonzero contribution or matching external imports, runs the packaged Rovo action with known and wrong references, and checks the resolver export. This is scoped to offline esbuild artifacts; neither a clean footprint nor a passing audit-high gate proves live Forge packaging or absence of vulnerabilities. Do not call npm audit findings remediated. Full CI and live installation pending; no production changes or paid services.

@@ -1,1 +1,1 @@
-export {reviewEvidence} from './receipt-review.mjs';
+export {reviewSyntheticEvidence as reviewEvidence} from "./synthetic-review.mjs";

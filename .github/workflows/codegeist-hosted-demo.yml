@@ -27,5 +27,9 @@ jobs:
           FRAUDSHIELD_FORGE_APP_ID: ari:cloud:ecosystem::app/00000000-0000-4000-8000-000000000001
         run: |
           node -e "require('@forge/manifest').validate().then(r=>{if(!r.success){console.error(r.errors);process.exitCode=1}})"
-      - run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --outdir="$RUNNER_TEMP/hosted-ui"
-      - run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/hosted-resolver.js src/rovo-review.js --bundle --platform=node --target=node22 --format=cjs --outdir="$RUNNER_TEMP/hosted-functions"
+      - run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --metafile="$RUNNER_TEMP/hosted-ui-meta.json" --outdir="$RUNNER_TEMP/hosted-ui"
+      - run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/hosted-resolver.js src/rovo-review.js --bundle --platform=node --target=node22 --format=cjs --metafile="$RUNNER_TEMP/hosted-functions-meta.json" --outdir="$RUNNER_TEMP/hosted-functions"
+      - name: Check packaged action and flagged dependency footprint
+        run: |
+          node scripts/verify-hosted-bundles.cjs "$RUNNER_TEMP"
+          sha256sum "$RUNNER_TEMP"/hosted-*-meta.json "$RUNNER_TEMP"/hosted-ui/* "$RUNNER_TEMP"/hosted-functions/*
