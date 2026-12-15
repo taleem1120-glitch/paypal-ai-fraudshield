@@ -21,6 +21,8 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm test
+      - name: Controlled reference-check benchmark
+        run: node scripts/benchmark-synthetic-handoffs.mjs
       - run: npm audit --audit-level=high
       - name: Validate hosted-only manifest
         env:
