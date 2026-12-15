@@ -1,0 +1,38 @@
+name: Codegeist engineering receipt validation
+on:
+  push:
+    branches: [engineering/codegeist-final-validation]
+    paths:
+      - 'forge/**'
+      - '.github/workflows/codegeist-engineering-validation.yml'
+permissions:
+  contents: read
+jobs:
+  forge-offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - run: node --test forge/test/*.test.mjs
+      - name: Install locked Forge dependencies
+        working-directory: forge
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Audit locked Forge dependencies
+        working-directory: forge
+        run: npm audit --audit-level=high
+      - name: Validate synthetic Forge manifest
+        working-directory: forge
+        env:
+          FRAUDSHIELD_FORGE_APP_ID: ari:cloud:ecosystem::app/00000000-0000-4000-8000-000000000001
+          FRAUDSHIELD_FORGE_REMOTE_URL: https://evidence.example.com
+        run: |
+          node -e "require('@forge/manifest').validate().then(r => { if (!r.success) { console.error(r.errors); process.exitCode = 1; } })"
+      - name: Bundle both Forge views
+        working-directory: forge
+        run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --outdir="$RUNNER_TEMP/fraudshield-forge"

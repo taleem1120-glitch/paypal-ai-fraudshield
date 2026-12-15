@@ -17,11 +17,17 @@ export function parseReceipt(text) {
       value.schema !== "fraudshield-receipt-v1" || typeof value.case_id !== "string" ||
       typeof value.sha256 !== "string" || !uuid.test(value.case_id) ||
       !/^[a-f0-9]{64}$/.test(value.sha256)) throw Error("Invalid receipt.");
+  // A valid receipt is a flat object with exactly three string keys and values.
+  // JSON.parse accepts duplicate names; reject extra string tokens after parsing.
+  if ((text.match(/"(?:[^"\\]|\\[\s\S])*"/g) ?? []).length !== 6) throw Error("Invalid receipt.");
   return {schema: value.schema, case_id: value.case_id, sha256: value.sha256};
 }
 export async function issueReceipt(request, id, input) {
-  if (!/^[0-9]{1,20}$/.test(String(id))) throw Error("Issue unavailable.");
-  const url = "/rest/api/3/issue/" + id + "/properties/fraudshield.receipt.v1";
+  if (typeof id !== "string" && !(typeof id === "number" && Number.isSafeInteger(id)))
+    throw Error("Issue unavailable.");
+  const issueId = String(id);
+  if (!/^[0-9]{1,20}$/.test(issueId)) throw Error("Issue unavailable.");
+  const url = "/rest/api/3/issue/" + issueId + "/properties/fraudshield.receipt.v1";
   if (input !== undefined) {
     const receipt = parseReceipt(input);
     try {
