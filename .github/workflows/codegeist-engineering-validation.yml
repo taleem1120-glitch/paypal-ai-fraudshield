@@ -35,4 +35,4 @@ jobs:
           node -e "require('@forge/manifest').validate().then(r => { if (!r.success) { console.error(r.errors); process.exitCode = 1; } })"
       - name: Bundle both Forge views
         working-directory: forge
-        run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --outdir="$RUNNER_TEMP/fraudshield-forge"
+        run: npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx src/rovo-review.js --bundle --platform=browser --outdir="$RUNNER_TEMP/fraudshield-forge"
