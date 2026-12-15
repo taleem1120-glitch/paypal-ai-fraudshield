@@ -57,14 +57,16 @@ def _account_bindings(raw):
 
 
 def _verified_actor(authorization, module_key, installation_variable):
+    # Reject anonymous or invalid authentication schemes even before installation
+    # is provisioned. No protected operation can proceed until all IDs are set.
+    scheme, _, token = authorization.partition(" ")
+    if scheme.lower() != "bearer" or not token or len(token) > 16384:
+        raise HTTPException(401, "Invalid invocation.")
     app_id = os.getenv("FRAUDSHIELD_FORGE_APP_ID")
     installation = os.getenv(installation_variable)
     environment = os.getenv("FRAUDSHIELD_FORGE_ENVIRONMENT_ID")
     if not all((app_id, installation, environment)):
         raise HTTPException(503, "Forge connection is not provisioned.")
-    scheme, _, token = authorization.partition(" ")
-    if scheme.lower() != "bearer" or not token or len(token) > 16384:
-        raise HTTPException(401, "Invalid invocation.")
     try:
         key = forge_keys().get_signing_key_from_jwt(token)
         claims = jwt.decode(token, key.key, algorithms=["RS256"], audience=app_id,

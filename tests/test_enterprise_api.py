@@ -444,6 +444,28 @@ class EnterpriseAPITests(unittest.TestCase):
         finally:
             engine.dispose()
 
+    def test_forge_preinstall_rejects_unauthenticated_requests_without_key_lookup(self):
+        # The first deployment's read-only preflight occurs before installation IDs exist.
+        case = "00000000-0000-4000-8000-000000000001"
+        route = f"/forge/cases/{case}/receipts"
+        digest = "0" * 64
+        endpoints = [("GET", route), ("POST", "/forge/cases/pilot"),
+                     ("POST", route + "/" + digest + "/verify"),
+                     ("POST", route + "/" + digest + "/report-verify")]
+        settings = {"FRAUDSHIELD_FORGE_APP_ID": "",
+                    "FRAUDSHIELD_FORGE_INSTALLATION_ID": "",
+                    "FRAUDSHIELD_CONFLUENCE_INSTALLATION_ID": "",
+                    "FRAUDSHIELD_FORGE_ENVIRONMENT_ID": ""}
+        with patch.dict(os.environ, settings), patch("enterprise_core.forge_remote.forge_keys") as keys:
+            for method, url in endpoints:
+                for headers in ({}, {"Authorization": "Basic invalid"}, {"Authorization": "Bearer"}):
+                    with self.subTest(method=method, url=url, headers=headers):
+                        response = self.api.request(method, url, headers=headers)
+                        self.assertEqual(response.status_code, 401, response.text)
+                response = self.api.request(method, url, headers={"Authorization": "Bearer synthetic"})
+                self.assertEqual(response.status_code, 503, response.text)
+            keys.assert_not_called()
+
     def test_pilot_is_tenant_gated_repeatable_and_verifiable(self):
         from enterprise_core.forge_remote import forge_identity
         from enterprise_core.authentication import VerifiedPrincipal
