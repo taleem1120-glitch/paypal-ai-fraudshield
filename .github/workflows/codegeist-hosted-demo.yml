@@ -1,7 +1,7 @@
 name: Codegeist hosted synthetic demo validation
 on:
   push:
-    branches: [engineering/codegeist-hosted-demo, engineering/codegeist-judge-handoff-20261216]
+    branches: [engineering/codegeist-hosted-demo, engineering/codegeist-judge-handoff-20261216, engineering/codegeist-dependency-security-20261216]
 permissions:
   contents: read
 jobs:
@@ -35,3 +35,27 @@ jobs:
         run: |
           node scripts/verify-hosted-bundles.cjs "$RUNNER_TEMP"
           sha256sum "$RUNNER_TEMP"/hosted-*-meta.json "$RUNNER_TEMP"/hosted-ui/* "$RUNNER_TEMP"/hosted-functions/*
+
+      - name: Isolated patched dependency compatibility trial
+        if: github.ref_name == 'engineering/codegeist-dependency-security-20261216'
+        env:
+          FRAUDSHIELD_FORGE_APP_ID: ari:cloud:ecosystem::app/00000000-0000-4000-8000-000000000001
+        run: |
+          set -eu
+          trial="$(mktemp -d "$RUNNER_TEMP/css-patch.XXXXXX")"
+          cp package.json package-lock.json manifest.yml "$trial/"
+          cp -R src test scripts "$trial/"
+          cd "$trial"
+          npm pkg set 'overrides.css-what=8.1.0' 'overrides.css-select=7.0.0'
+          npm install --package-lock-only --ignore-scripts --no-audit --no-fund
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm ls css-what css-select cheerio-select cheerio @forge/manifest --all
+          node -e "const c=require('cheerio');const d=c.load('<main><p class=demo>sample</p><p>second</p></main>');if(d('main > p.demo').text()!=='sample'||d('p:first').text()!=='sample'||d('p:not(.demo)').text()!=='second')process.exitCode=1"
+          node -e "require('@forge/manifest').validate().then(r=>{if(!r.success){console.error(r.errors);process.exitCode=1}})"
+          npm test
+          npm exec --yes --package=esbuild@0.28.2 -- esbuild src/issue.jsx src/report.jsx --bundle --platform=browser --metafile="$trial/hosted-ui-meta.json" --outdir="$trial/hosted-ui"
+          npm exec --yes --package=esbuild@0.28.2 -- esbuild src/hosted-resolver.js src/rovo-review.js --bundle --platform=node --target=node22 --format=cjs --metafile="$trial/hosted-functions-meta.json" --outdir="$trial/hosted-functions"
+          node scripts/verify-hosted-bundles.cjs "$trial"
+          npm audit --audit-level=moderate
+          sha256sum package.json package-lock.json
+          echo "Trial passed offline; no supported deployment or approval implied."
