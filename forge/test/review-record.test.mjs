@@ -65,3 +65,24 @@ test("unrecognized decisions, IDs and malformed saved records are rejected",asyn
   await assert.rejects(readReview(s.request,123),/Invalid saved review/);
   assert.equal(s.writes(),0);
 });
+
+test("review read transport errors never expose private diagnostics",async()=>{
+  await assert.rejects(readReview(async()=>{throw Error("synthetic private provider diagnostic");},123),
+    error=>error.message==="Cannot read saved review.");
+});
+test("review JSON decoding errors never expose provider response contents",async()=>{
+  await assert.rejects(readReview(async()=>({ok:true,status:200,json:async()=>{throw Error("synthetic private response content");}}),123),
+    error=>error.message==="Cannot read saved review.");
+});
+test("uncertain review write must not disclose diagnostics or claim that no write occurred",async()=>{
+  const s=store();
+  const request=async(path,options)=>{
+    const result=await s.request(path,options);
+    if(path===reviewPath&&options?.method==="PUT")throw Error("synthetic private provider diagnostic");
+    return result;
+  };
+  await assert.rejects(saveReview(request,123,ref,"ready_for_handoff",null,fixtureRequest),
+    error=>error.message==="Cannot confirm review save. Refresh before retrying.");
+  assert.equal(s.writes(),1);
+  assert.equal((await readReview(s.request,123)).decision,"ready_for_handoff");
+});

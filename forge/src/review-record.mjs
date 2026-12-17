@@ -25,10 +25,15 @@ function pathFor(id){
   return "/rest/api/3/issue/"+key+"/properties/fraudshield.synthetic.review.v1";
 }
 export async function readReview(request,id){
-  const res=await request(pathFor(id));
-  if(res?.status===404)return null;
-  if(!res?.ok)throw Error("Cannot read saved review.");
-  return parseRecord((await res.json())?.value);
+  const path=pathFor(id);
+  let value;
+  try{
+    const res=await request(path);
+    if(res?.status===404)return null;
+    if(!res?.ok)throw Error();
+    value=(await res.json())?.value;
+  }catch{throw Error("Cannot read saved review.");}
+  return parseRecord(value);
 }
 export function reviewState(record,receipt){
   return !record?"missing":receipt&&sameReceipt(record.receipt,receipt)?"current_reference":"stale_reference";
@@ -46,7 +51,11 @@ export async function saveReview(request,id,receipt,decision,expected,invoke){
   if(!equal(await readReview(request,id),prior))throw Error("Saved review changed. Refresh before saving.");
   if(!sameReceipt(await issueReceipt(readReference,id),ref))throw Error("Issue reference changed. Refresh before saving.");
   const candidate=parseRecord({schema:"fraudshield-synthetic-review-v1",receipt:ref,decision,checked_at:time});
-  const res=await request(pathFor(id),{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(candidate)});
+  const path=pathFor(id);
+  let res;
+  try{
+    res=await request(path,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(candidate)});
+  }catch{throw Error("Cannot confirm review save. Refresh before retrying.");}
   if(!res?.ok)throw Error("Cannot save review. Check issue edit permission.");
   const observed=await readReview(request,id);
   if(!equal(observed,candidate)||!sameReceipt(await issueReceipt(readReference,id),ref))
