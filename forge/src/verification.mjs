@@ -1,10 +1,20 @@
 import {isVerificationTimestamp, parseReceipt} from "./receipt.mjs";
 
-export async function invokeEvidenceRemote(invoke, request) {
+// Bound the local wait; this does not cancel an in-flight provider operation.
+// Never retry automatically or accept a late response as verification evidence.
+export async function invokeEvidenceRemote(invoke, request, timeoutMs = 15000) {
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 60000)
+    throw Error("Invalid evidence request timeout.");
+  let timer;
   try {
-    return await invoke(request);
+    const deadline = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(Error("Evidence request timed out.")), timeoutMs);
+    });
+    return await Promise.race([deadline, Promise.resolve().then(() => invoke(request))]);
   } catch {
     throw Error("Evidence service unavailable. Check access and retry.");
+  } finally {
+    clearTimeout(timer);
   }
 }
 
