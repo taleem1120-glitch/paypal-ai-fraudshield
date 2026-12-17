@@ -2,7 +2,11 @@ import {execFileSync} from "node:child_process";
 import {pathToFileURL} from "node:url";
 
 const REPO = "taleem1120-glitch/paypal-ai-fraudshield";
-const BRANCH = "engineering/codegeist-hosted-demo";
+const APPROVED_BRANCHES = new Set([
+  "engineering/codegeist-hosted-demo",
+  "engineering/codegeist-judge-handoff-20261216",
+  "engineering/codegeist-integrated-security-rovo-20261217",
+]);
 const WORKFLOW = ".github/workflows/codegeist-hosted-demo.yml";
 const SHA = /^[0-9a-f]{40}$/;
 const positive = n => Number.isSafeInteger(n) && n > 0;
@@ -11,14 +15,14 @@ const positive = n => Number.isSafeInteger(n) && n > 0;
 export function checkHostedCi({revision,expectedRevision,branch,dirty,pages}) {
   if (typeof revision !== "string" || !SHA.test(revision) || revision !== expectedRevision)
     throw Error("Exact approved revision required.");
-  if (branch !== BRANCH || dirty !== false) throw Error("Clean dedicated hosted branch required.");
+  if (!APPROVED_BRANCHES.has(branch) || dirty !== false) throw Error("Clean dedicated hosted branch required.");
   if (!Array.isArray(pages) || !pages.length) throw Error("Missing workflow pages.");
   const matching=[];
   for (const page of pages) {
     if (!page || !Array.isArray(page.workflow_runs)) throw Error("Malformed workflow page.");
     for (const run of page.workflow_runs) {
       if (!run || typeof run !== "object") throw Error("Malformed workflow run.");
-      if (run.head_sha !== revision || run.head_branch !== BRANCH || run.event !== "push") continue;
+      if (run.head_sha !== revision || run.head_branch !== branch || run.event !== "push") continue;
       if (run.path !== WORKFLOW || run.repository?.full_name !== REPO ||
           run.head_repository?.full_name !== REPO ||
           !positive(run.id) || !positive(run.run_attempt))
@@ -48,10 +52,10 @@ function main() {
   const revision=run("git",["rev-parse","HEAD"],cwd);
   const branch=run("git",["branch","--show-current"],cwd);
   const dirty=run("git",["status","--porcelain","--untracked-files=all"],cwd)!=="";
-  if(revision!==expectedRevision || branch!==BRANCH || dirty)
+  if(revision!==expectedRevision || !APPROVED_BRANCHES.has(branch) || dirty)
     throw Error("Clean approved hosted branch required before querying GitHub.");
   const url="repos/"+REPO+"/actions/workflows/codegeist-hosted-demo.yml/runs?head_sha="+revision+
-    "&event=push&branch="+encodeURIComponent(BRANCH)+"&per_page=100";
+    "&event=push&branch="+encodeURIComponent(branch)+"&per_page=100";
   const pages=JSON.parse(run("gh",["api","--paginate","--slurp",url],cwd));
   // Recheck working tree identity after the API call.
   if(run("git",["rev-parse","HEAD"],cwd)!==revision ||

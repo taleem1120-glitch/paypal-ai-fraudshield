@@ -42,3 +42,23 @@ test("pagination includes latest matching result",()=>{
   const r=check([],{pages:[{workflow_runs:[run]},{workflow_runs:[{...run,id:124}]}]});
   assert.equal(r.runId,124);
 });
+
+const integrated="engineering/codegeist-integrated-security-rovo-20261217";
+const judge="engineering/codegeist-judge-handoff-20261216";
+for (const approved of [integrated,judge]) {
+  test(`accept exact CI on ${approved}`,()=>{
+    const result=check([{...run,head_branch:approved}],{branch:approved});
+    assert.equal(result.branch,approved);
+    assert.equal(result.judgeInstallation,"not_checked");
+  });
+}
+test("a passing result from another approved branch cannot authorize the integrated candidate",()=>{
+  assert.throws(()=>check([run,{...run,head_branch:judge}],{branch:integrated}),/No matching/);
+});
+test("integrated candidate rejects a newer failed run despite a passing other branch",()=>{
+  assert.throws(()=>check([run,{...run,head_branch:integrated,id:124,conclusion:"failure"}],{branch:integrated}),/has not succeeded/);
+});
+test("unlisted engineering branches and dirty integrated candidates stay blocked",()=>{
+  assert.throws(()=>check([{...run,head_branch:integrated+"-copy"}],{branch:integrated+"-copy"}),/required/i);
+  assert.throws(()=>check([{...run,head_branch:integrated}],{branch:integrated,dirty:true}),/required/i);
+});

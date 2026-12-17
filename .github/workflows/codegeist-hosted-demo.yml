@@ -1,7 +1,7 @@
 name: Codegeist hosted synthetic demo validation
 on:
   push:
-    branches: [engineering/codegeist-hosted-demo, engineering/codegeist-judge-handoff-20261216]
+    branches: [engineering/codegeist-hosted-demo, engineering/codegeist-judge-handoff-20261216, engineering/codegeist-integrated-security-rovo-20261217]
 permissions:
   contents: read
 jobs:
